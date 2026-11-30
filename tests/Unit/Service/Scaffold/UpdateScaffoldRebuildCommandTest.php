@@ -11,12 +11,13 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
- * Locks the contract of `update:scaffold:rebuild` from step 2 of one source for
- * bin/semitexa: it writes semitexa/installer's manifest in the checkout beside
- * this package, carrying each file's history on from that manifest, and keeps
- * this package's copy to the agent docs from semitexa/ultimate, with their
- * manifest and the retired list. It is the one way a manifest changes, so a
- * scaffold file copied by hand cannot leave one stale.
+ * Locks the contract of `update:scaffold:rebuild` from step 2.5 of one source
+ * for bin/semitexa: it keeps this package's copy to the agent docs from
+ * semitexa/ultimate, with their manifest and the retired list, and no longer
+ * touches semitexa/installer's manifest, which the installer builds itself
+ * from its own policy (tools/build-manifest.php, run by scaffold:sync). It is
+ * the one way this package's manifest changes, so a doc copied by hand cannot
+ * leave it stale.
  *
  * The fixture is the framework workspace's layout: semitexa-update,
  * semitexa-installer and semitexa-ultimate side by side.
@@ -25,6 +26,9 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
 {
     private const BIN_OLD = "#!/bin/sh\necho old\n";
     private const BIN_NEW = "#!/bin/sh\necho new\n";
+
+    /** The installer's manifest, stale on purpose: only its own tool may rewrite it. */
+    private const INSTALLER_MANIFEST = '{"schema_version": "semitexa.scaffold-manifest/v1", "generated_at": "2026-01-01T00:00:00+00:00", "files": [{"path": "bin/semitexa", "current_sha256": "stale"}], "retired": []}' . "\n";
 
     private string $base = '';
     private string $packageRoot = '';
@@ -42,13 +46,13 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         $this->installerScaffold = $this->base . '/semitexa-installer/scaffold';
         $this->installerManifestPath = $this->base . '/semitexa-installer/resources/scaffold-manifest.json';
 
-        // The installer's manifest describes the OLD bin/semitexa; its checkout
-        // now carries the NEW one, as after an edit and before the rebuild.
+        // The installer's manifest is stale (it names the OLD bin/semitexa, its
+        // checkout carries the NEW one): the installer's own builder answers
+        // for that now, and this command must leave it as it is.
         mkdir($this->installerScaffold . '/bin', 0777, true);
         mkdir(\dirname($this->installerManifestPath), 0777, true);
-        file_put_contents($this->installerScaffold . '/bin/semitexa', self::BIN_OLD);
-        $this->writeManifest($this->installerManifestPath, (new ScaffoldManifestBuilder())->build($this->installerScaffold, null, '2026-01-01T00:00:00+00:00')->toArray());
         file_put_contents($this->installerScaffold . '/bin/semitexa', self::BIN_NEW);
+        file_put_contents($this->installerManifestPath, self::INSTALLER_MANIFEST);
 
         // The agent docs' source: semitexa/ultimate beside this package.
         mkdir($this->base . '/semitexa-ultimate', 0777, true);
@@ -63,7 +67,23 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         foreach (UpdateScaffoldRebuildCommand::AGENT_DOCS as $doc) {
             file_put_contents($this->updateScaffold . '/' . $doc, "# {$doc}, older\n");
         }
-        $own = (new ScaffoldManifestBuilder())->build($this->updateScaffold, null, '2026-01-01T00:00:00+00:00')->toArray();
+        // The runtime entry as the old policy wrote it: this package's policy
+        // holds the agent docs only now, so it is added by hand.
+        $docs = [];
+        foreach (UpdateScaffoldRebuildCommand::AGENT_DOCS as $doc) {
+            $docs[$doc] = $this->updateScaffold . '/' . $doc;
+        }
+        $own = (new ScaffoldManifestBuilder())->buildFromFiles($docs, null, '2026-01-01T00:00:00+00:00')->toArray();
+        $own['files'][] = [
+            'path' => 'bin/semitexa',
+            'current_sha256' => hash('sha256', self::BIN_OLD),
+            'previous_sha256' => [],
+            'category' => 'executable',
+            'critical' => true,
+            'auto_update' => true,
+            'preserve_executable' => true,
+            'notes' => '',
+        ];
         $own['retired'] = [['path' => 'docker-compose.gone.yml', 'shipped_sha256' => [str_repeat('c', 64)]]];
         $this->writeManifest($this->manifestPath, $own);
     }
@@ -73,14 +93,18 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         exec('rm -rf ' . escapeshellarg($this->base));
     }
 
-    public function testTheInstallersManifestFollowsItsFilesAndKeepsTheirHistory(): void
+    public function testTheInstallersManifestIsLeftToTheInstaller(): void
     {
-        self::assertSame(Command::SUCCESS, $this->tester()->execute([]));
+        // verify:accept-test-change from step 2.5 of one source for bin/semitexa the installer builds its own manifest (tools/build-manifest.php, run by scaffold:sync); its history tests live in the installer's BuildManifestToolTest
+        $tester = $this->tester();
+        self::assertSame(Command::SUCCESS, $tester->execute(['--json' => true]));
+        $result = json_decode($tester->getDisplay(), true);
+        self::assertIsArray($result);
+        self::assertSame('rebuild', $result['mode'] ?? null);
+        self::assertArrayNotHasKey('installer_manifest_changed', $result);
 
-        $entry = $this->entry($this->installerManifestPath, 'bin/semitexa');
-        self::assertSame(hash('sha256', self::BIN_NEW), $entry['current_sha256']);
-        // A project still on the old pristine file is updated, not told it edited it.
-        self::assertSame([hash('sha256', self::BIN_OLD)], $entry['previous_sha256']);
+        self::assertSame(self::INSTALLER_MANIFEST, file_get_contents($this->installerManifestPath), 'a rebuild leaves it as it is, stale or not');
+        self::assertSame(Command::SUCCESS, $this->tester()->execute(['--check' => true]), 'nor is its staleness this check\'s drift');
     }
 
     public function testThisPackagesCopyKeepsOnlyTheAgentDocs(): void
@@ -122,7 +146,6 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
     public function testCheckReportsInSyncAfterRebuildAndWritesNothing(): void
     {
         $this->tester()->execute([]);
-        $installerAfter = (string) file_get_contents($this->installerManifestPath);
         $ownAfter = (string) file_get_contents($this->manifestPath);
 
         $tester = $this->tester();
@@ -130,13 +153,11 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
 
         self::assertSame(Command::SUCCESS, $exit);
         self::assertStringContainsString('"in_sync": true', $tester->getDisplay());
-        self::assertSame($installerAfter, (string) file_get_contents($this->installerManifestPath), '--check must not write the installer manifest.');
         self::assertSame($ownAfter, (string) file_get_contents($this->manifestPath), '--check must not write this manifest.');
     }
 
-    public function testCheckFailsAndWritesNothingWhenEitherManifestIsStale(): void
+    public function testCheckFailsAndWritesNothingWhenTheCopyIsStale(): void
     {
-        $installerBefore = (string) file_get_contents($this->installerManifestPath);
         $ownBefore = (string) file_get_contents($this->manifestPath);
 
         $tester = $this->tester();
@@ -146,8 +167,11 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         $result = json_decode($tester->getDisplay(), true);
         self::assertIsArray($result);
         self::assertFalse($result['in_sync']);
-        self::assertTrue($result['installer_manifest_changed'], 'the installer file changed after its manifest');
-        self::assertSame($installerBefore, (string) file_get_contents($this->installerManifestPath));
+        // verify:accept-test-change the installer's manifest is the installer's own tool's drift from step 2.5; this copy's older docs and its runtime file are what is stale here
+        $docs = UpdateScaffoldRebuildCommand::AGENT_DOCS;
+        sort($docs);
+        self::assertSame($docs, $result['files_changed'], 'every doc is older than ultimate\'s');
+        self::assertSame(['bin/semitexa'], $result['files_removed']);
         self::assertSame($ownBefore, (string) file_get_contents($this->manifestPath));
         self::assertFileExists($this->updateScaffold . '/bin/semitexa', '--check removes nothing');
     }
@@ -178,44 +202,6 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         self::assertSame('{"installed": true}', file_get_contents($vendor . '/installer/resources/scaffold-manifest.json'));
     }
 
-    public function testAMissingInstallerManifestIsRefusedNotRebuiltFromNothing(): void
-    {
-        unlink($this->installerManifestPath);
-
-        $tester = $this->tester();
-        self::assertSame(Command::FAILURE, $tester->execute([]));
-
-        self::assertStringContainsString("semitexa/installer's manifest is missing", (string) preg_replace('/\s+/', ' ', $tester->getDisplay()));
-        self::assertFileDoesNotExist($this->installerManifestPath, 'no manifest without its history');
-    }
-
-    public function testAFileThatLeftTheInstallerScaffoldMustBeRetiredFirst(): void
-    {
-        // A second file in the manifest, then gone from the scaffold.
-        file_put_contents($this->installerScaffold . '/docker-compose.yml', "services: {}\n");
-        $manifest = (new ScaffoldManifestBuilder())->build($this->installerScaffold, null, '2026-01-01T00:00:00+00:00')->toArray();
-        $this->writeManifest($this->installerManifestPath, $manifest);
-        unlink($this->installerScaffold . '/docker-compose.yml');
-
-        $tester = $this->tester();
-        self::assertSame(Command::FAILURE, $tester->execute([]));
-        // SymfonyStyle wraps the error at the terminal width.
-        self::assertStringContainsString("docker-compose.yml left semitexa/installer's scaffold but not its manifest", (string) preg_replace('/\s+/', ' ', $tester->getDisplay()));
-
-        // Retired with what it shipped with, it may go.
-        $manifest['retired'] = [['path' => 'docker-compose.yml', 'shipped_sha256' => [hash('sha256', "services: {}\n")]]];
-        $kept = [];
-        foreach (is_array($manifest['files'] ?? null) ? $manifest['files'] : [] as $entry) {
-            if (is_array($entry) && ($entry['path'] ?? null) !== 'docker-compose.yml') {
-                $kept[] = $entry;
-            }
-        }
-        $manifest['files'] = $kept;
-        $this->writeManifest($this->installerManifestPath, $manifest);
-        self::assertSame(Command::SUCCESS, $this->tester()->execute([]));
-        self::assertSame(['docker-compose.yml'], array_column($this->manifest($this->installerManifestPath)['retired'] ?? [], 'path'));
-    }
-
     public function testAnOverrideDoesNotLetItRewriteAVendorInstall(): void
     {
         $vendor = $this->base . '/project/vendor/semitexa';
@@ -223,7 +209,7 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         file_put_contents($vendor . '/update/resources/scaffold-manifest.json', '{"installed": true}');
 
         $tester = $this->tester($vendor . '/update');
-        $exit = $tester->execute(['--installer-scaffold' => $this->installerScaffold, '--agent-docs-root' => $this->base . '/semitexa-ultimate']);
+        $exit = $tester->execute(['--agent-docs-root' => $this->base . '/semitexa-ultimate']);
 
         self::assertSame(Command::FAILURE, $exit);
         self::assertStringContainsString('is an installed package', (string) preg_replace('/\s+/', ' ', $tester->getDisplay()));
@@ -251,27 +237,24 @@ final class UpdateScaffoldRebuildCommandTest extends TestCase
         self::assertFileExists($this->updateScaffold . '/bin/semitexa');
     }
 
-    public function testFailsClearlyWhenTheInstallerScaffoldGivenIsMissing(): void
+    public function testFailsClearlyWhenTheAgentDocsRootGivenIsMissing(): void
     {
+        // verify:accept-test-change --installer-scaffold is gone with the installer half (step 2.5); the same refusal holds for the one root left to give
         $tester = $this->tester();
-        $exit = $tester->execute(['--installer-scaffold' => $this->base . '/does-not-exist']);
+        $exit = $tester->execute(['--agent-docs-root' => $this->base . '/does-not-exist']);
 
         self::assertSame(Command::FAILURE, $exit);
         self::assertStringContainsString('not a directory', $tester->getDisplay());
     }
 
-    public function testAMissingAgentDocOrASecondSourceFailsTheRebuild(): void
+    public function testAMissingAgentDocFailsTheRebuild(): void
     {
+        // verify:accept-test-change a stray agent doc in the installer scaffold is refused by the installer's own policy (build-manifest.php: no policy row) from step 2.5; this command no longer reads that scaffold
         unlink($this->base . '/semitexa-ultimate/AI_REFERENCE.md');
         $tester = $this->tester();
         self::assertSame(Command::FAILURE, $tester->execute([]));
+        self::assertStringContainsString('Agent doc missing', $tester->getDisplay());
         self::assertStringContainsString('AI_REFERENCE.md', $tester->getDisplay());
-
-        file_put_contents($this->base . '/semitexa-ultimate/AI_REFERENCE.md', "# back\n");
-        file_put_contents($this->installerScaffold . '/CLAUDE.md', "# a stray copy\n");
-        $tester = $this->tester();
-        self::assertSame(Command::FAILURE, $tester->execute([]));
-        self::assertStringContainsString('installer scaffold too', $tester->getDisplay());
     }
 
     private function tester(?string $packageRoot = null): CommandTester

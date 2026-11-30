@@ -17,29 +17,26 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
- * Authoring/release tool: regenerates the scaffold manifests a project's
- * `bin/semitexa update` reads.
+ * Authoring/release tool: regenerates the scaffold manifest of this package,
+ * which a project's `bin/semitexa update` reads beside semitexa/installer's.
  *
- * From step 2 of one source for bin/semitexa the scaffold has two sources:
- *  - semitexa/installer owns the runtime files (bin/semitexa, the Dockerfile,
- *    the Compose files). This command writes their manifest in the installer
- *    checkout beside this package, carrying the history on from that manifest:
- *    each file's earlier sha256 stay known, so a project on an older pristine
- *    version is still updated, not told it edited the file.
- *  - this package mirrors the agents' operating manual ({@see self::AGENT_DOCS})
- *    from semitexa/ultimate, where `scaffold:sync-docs` puts it, and writes its
- *    manifest with the retired list. Anything else in resources/scaffold is a
- *    file the installer owns now, and goes.
+ * semitexa/installer owns the runtime files (bin/semitexa, the Dockerfile, the
+ * Compose files) and, from step 2.5 of one source for bin/semitexa, builds
+ * their manifest itself from its own policy (its tools/build-manifest.php,
+ * which `scaffold:sync` runs). This command no longer touches it.
  *
- * Copying a scaffold file by hand leaves a manifest's current_sha256 stale; the
- * sync engine then refuses the source. This command is the one way the
- * manifests change.
+ * This package mirrors the agents' operating manual ({@see self::AGENT_DOCS})
+ * from semitexa/ultimate, where `scaffold:sync-docs` puts it, until step 7,
+ * and writes its manifest with the retired list. Anything else in
+ * resources/scaffold is a file the installer owns now, and goes.
  *
- * Only meaningful in the framework workspace, where the installer is a checkout
- * beside this package. In a project's vendor/ it refuses instead of rewriting an
- * installed package.
+ * Copying a doc by hand leaves the manifest's current_sha256 stale; the sync
+ * engine then refuses the source. This command is the one way it changes.
+ *
+ * Only meaningful in the framework workspace. In a project's vendor/ it
+ * refuses instead of rewriting an installed package.
  */
-#[AsCommand(name: 'update:scaffold:rebuild', description: "Regenerate the scaffold manifests: semitexa/installer's, and this package's for the agent docs it mirrors")]
+#[AsCommand(name: 'update:scaffold:rebuild', description: "Regenerate this package's scaffold manifest for the agent docs it mirrors (semitexa/installer builds its own)")]
 final class UpdateScaffoldRebuildCommand extends BaseCommand
 {
     /** semitexa-dev's ScaffoldSyncDocsCommand::MIRRORED_FILES minus README.md, which a project owns; checked on every rebuild. */
@@ -61,12 +58,6 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
     protected function configure(): void
     {
         $this
-            ->addOption(
-                'installer-scaffold',
-                null,
-                InputOption::VALUE_REQUIRED,
-                "Path to the installer checkout's scaffold dir (defaults to semitexa-installer beside this package)",
-            )
             ->addOption(
                 'agent-docs-root',
                 null,
@@ -95,26 +86,12 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
             // Before any source is resolved, overrides included: an installed
             // package is never rewritten (D5; review, update#121).
             $this->refuseAnInstalledPackage($packageRoot);
-            $installerScaffold = $this->resolveInstallerScaffold($input, $packageRoot);
-            $installerManifestPath = \dirname($installerScaffold) . '/resources/scaffold-manifest.json';
             $docsRoot = $this->resolveAgentDocsRoot($input, $packageRoot);
             $this->assertDocListMatchesSyncDocs();
 
-            $installerFiles = $this->listFiles($installerScaffold);
-            if ($installerFiles === []) {
-                throw new \RuntimeException("Installer scaffold has no files: {$installerScaffold}");
-            }
-            /** @var array<string, string> $installerSources relative path => source file */
-            $installerSources = [];
-            foreach ($installerFiles as $relative) {
-                $installerSources[$relative] = $installerScaffold . '/' . $relative;
-            }
             /** @var array<string, string> $docSources relative path => source file */
             $docSources = [];
             foreach (self::AGENT_DOCS as $doc) {
-                if (isset($installerSources[$doc])) {
-                    throw new \RuntimeException("{$doc} is in the installer scaffold too; the agent docs have one source, {$docsRoot}");
-                }
                 if (!is_file($docsRoot . '/' . $doc)) {
                     throw new \RuntimeException("Agent doc missing from {$docsRoot}: {$doc}");
                 }
@@ -125,34 +102,8 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
             $loader = new ScaffoldManifestLoader();
             $builder = new ScaffoldManifestBuilder();
 
-            // 1. semitexa/installer's manifest, which every project's update reads
-            //    from vendor/ (step 2 of one source for bin/semitexa). The history
-            //    carries on from the manifest itself: the one place it lives now.
-            // That manifest is the only home of the history now: never rebuild it
-            // from nothing, and never let a file drop out of it without a
-            // decision (Fable's review of update 1959e8d).
-            if (!is_file($installerManifestPath)) {
-                throw new \RuntimeException(
-                    "semitexa/installer's manifest is missing: {$installerManifestPath}. It holds every version each "
-                    . 'scaffold file shipped with; one built from nothing would forget them, and a project on an older '
-                    . 'version would be told it edited its files.',
-                );
-            }
-            $installerPrior = $loader->load($installerManifestPath);
-            $vanished = array_values(array_diff(array_keys($installerPrior->entries), array_keys($installerSources), array_keys($installerPrior->retired)));
-            if ($vanished !== []) {
-                throw new \RuntimeException(
-                    implode(', ', $vanished) . " left semitexa/installer's scaffold but not its manifest. List each under "
-                    . '"retired" there with every sha256 it shipped with, so update removes a project\'s untouched copy, '
-                    . 'or bring the file back.',
-                );
-            }
-            $installerNew = $builder->buildFromFiles($installerSources, $installerPrior);
-            $installerManifestChanged = $installerPrior->toArray()['files'] !== $installerNew->toArray()['files']
-                || $installerPrior->retired !== $installerNew->retired;
-
-            // 2. This package's own copy: the agent docs, until step 7 moves them too.
-            //    Anything else in it is a file the installer owns now, and goes.
+            // This package's own copy: the agent docs, until step 7 moves them too.
+            // Anything else in it is a file the installer owns now, and goes.
             $changed = [];
             $removed = [];
             foreach ($docSources as $relative => $src) {
@@ -173,7 +124,7 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
                     // A file that stays while its entry goes would be a runtime
                     // file this package still ships, unlisted (review, update#121).
                     if (!@unlink($updateScaffold . '/' . $relative) && file_exists($updateScaffold . '/' . $relative)) {
-                        throw new \RuntimeException("Cannot remove {$updateScaffold}/{$relative}; neither manifest was written. Fix its permissions and run the rebuild again.");
+                        throw new \RuntimeException("Cannot remove {$updateScaffold}/{$relative}; the manifest was not written. Fix its permissions and run the rebuild again.");
                     }
                     $this->removeEmptyParents($updateScaffold, $relative);
                 }
@@ -192,23 +143,15 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
             $new = $builder->buildFromFiles($manifestSources, $prior);
             $manifestChanged = ($prior?->toArray()['files'] ?? null) !== $new->toArray()['files'];
 
-            if (!$check) {
-                if ($installerManifestChanged) {
-                    $this->atomicWrite($installerManifestPath, $this->encodeManifest($installerNew));
-                }
-                if ($manifestChanged) {
-                    $this->atomicWrite($manifestPath, $this->encodeManifest($new));
-                }
+            if (!$check && $manifestChanged) {
+                $this->atomicWrite($manifestPath, $this->encodeManifest($new));
             }
 
-            $drift = $changed !== [] || $removed !== [] || $manifestChanged || $installerManifestChanged;
+            $drift = $changed !== [] || $removed !== [] || $manifestChanged;
 
             $result = [
                 'status' => 'ok',
                 'mode' => $check ? 'check' : 'rebuild',
-                'installer_scaffold' => $installerScaffold,
-                'installer_manifest_path' => $installerManifestPath,
-                'installer_manifest_changed' => $installerManifestChanged,
                 'agent_docs_root' => $docsRoot,
                 'update_scaffold' => $updateScaffold,
                 'manifest_path' => $manifestPath,
@@ -226,11 +169,11 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
             $io = new SymfonyStyle($input, $output);
             if ($check) {
                 if (!$drift) {
-                    $io->success('The installer manifest, this copy of the agent docs and its manifest are in sync.');
+                    $io->success('This copy of the agent docs and its manifest are in sync.');
                     return Command::SUCCESS;
                 }
-                $io->warning('The scaffold manifests are OUT OF SYNC with their files. Run without --check to fix.');
-                $this->renderChanges($io, $changed, $removed, $manifestChanged, $installerManifestChanged);
+                $io->warning('The scaffold manifest is OUT OF SYNC with its files. Run without --check to fix.');
+                $this->renderChanges($io, $changed, $removed, $manifestChanged);
                 return Command::FAILURE;
             }
 
@@ -238,8 +181,8 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
                 $io->success('Scaffold already in sync; nothing to rebuild.');
                 return Command::SUCCESS;
             }
-            $io->success('Scaffold manifests regenerated.');
-            $this->renderChanges($io, $changed, $removed, $manifestChanged, $installerManifestChanged);
+            $io->success('Scaffold manifest regenerated.');
+            $this->renderChanges($io, $changed, $removed, $manifestChanged);
             return Command::SUCCESS;
         } catch (\Throwable $e) {
             if ($asJson) {
@@ -255,10 +198,9 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
      * @param list<string> $changed
      * @param list<string> $removed
      */
-    private function renderChanges(SymfonyStyle $io, array $changed, array $removed, bool $manifestChanged, bool $installerManifestChanged): void
+    private function renderChanges(SymfonyStyle $io, array $changed, array $removed, bool $manifestChanged): void
     {
         $io->definitionList(
-            ['semitexa/installer manifest' => $installerManifestChanged ? 'regenerated' : 'unchanged'],
             ['Agent docs changed' => $changed === [] ? 'none' : implode(', ', $changed)],
             ['Files removed from this copy' => $removed === [] ? 'none' : implode(', ', $removed)],
             ['This manifest' => $manifestChanged ? 'regenerated' : 'unchanged'],
@@ -270,38 +212,10 @@ final class UpdateScaffoldRebuildCommand extends BaseCommand
     {
         if (basename(\dirname($packageRoot, 2)) === 'vendor') {
             throw new \RuntimeException(
-                "update:scaffold:rebuild runs in the framework workspace, where semitexa-update and semitexa-installer are "
-                . "checkouts; {$packageRoot} is an installed package, and its scaffold and manifests are never rewritten.",
+                "update:scaffold:rebuild runs in the framework workspace, where semitexa-update is a checkout; "
+                . "{$packageRoot} is an installed package, and its scaffold and manifest are never rewritten.",
             );
         }
-    }
-
-    private function resolveInstallerScaffold(InputInterface $input, string $packageRoot): string
-    {
-        $override = $input->getOption('installer-scaffold');
-        if (is_string($override) && $override !== '') {
-            $real = realpath($override);
-            if ($real === false || !is_dir($real)) {
-                throw new \RuntimeException("--installer-scaffold path is not a directory: {$override}");
-            }
-            return $real;
-        }
-
-        // The framework workspace only: packages/semitexa-installer beside this
-        // package. In a project's vendor/ the installer is an installed package
-        // this command would rewrite, so it is not looked for there (Fable's
-        // review of the step 2 plan, D5: the refusal used to come only from the
-        // missing ultimate docs, by accident of the order of the checks).
-        $candidate = dirname($packageRoot) . '/semitexa-installer/scaffold';
-        if (is_dir($candidate)) {
-            return $candidate;
-        }
-
-        throw new \RuntimeException(
-            'update:scaffold:rebuild runs in the framework workspace, where semitexa-installer is a checkout beside '
-            . "this package; it rewrites that checkout's manifest, never an installed one. Not found: {$candidate}. "
-            . 'Pass --installer-scaffold=<path> to a checkout to override.',
-        );
     }
 
     /**

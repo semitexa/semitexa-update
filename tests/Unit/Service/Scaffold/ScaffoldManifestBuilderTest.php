@@ -40,19 +40,34 @@ final class ScaffoldManifestBuilderTest extends TestCase
 
     public function testBuildIncludesEveryPolicyEntryFound(): void
     {
+        // verify:accept-test-change from step 2.5 of one source for bin/semitexa this policy holds the agent docs only; bin/semitexa's critical/executable flags are pinned on the installer's shipped manifest (testManifestIncludesBinSemitexaMarkedCritical, ShippedManifestPolicyTest)
         $this->writeFullScaffold();
 
         $manifest = (new ScaffoldManifestBuilder())->build($this->tmp);
 
         self::assertSame(ScaffoldManifest::SCHEMA_VERSION, $manifest->schemaVersion);
-        self::assertContains('bin/semitexa', $manifest->paths());
+        $policy = array_keys((new ScaffoldManifestPolicy())->defaults());
+        sort($policy);
+        self::assertSame($policy, $manifest->paths());
 
-        $bin = $manifest->entryByPath('bin/semitexa');
-        self::assertNotNull($bin);
-        self::assertTrue($bin->critical);
-        self::assertTrue($bin->preserveExecutable);
-        self::assertSame(ScaffoldFileCategory::Executable, $bin->category);
-        self::assertSame([], $bin->previousSha256, 'No prior manifest → previous_sha256 starts empty');
+        $agents = $manifest->entryByPath('AGENTS.md');
+        self::assertNotNull($agents);
+        self::assertFalse($agents->critical);
+        self::assertFalse($agents->preserveExecutable);
+        self::assertTrue($agents->autoUpdate);
+        self::assertSame(ScaffoldFileCategory::AgentDocs, $agents->category);
+        self::assertSame([], $agents->previousSha256, 'No prior manifest → previous_sha256 starts empty');
+    }
+
+    /** A runtime file is semitexa/installer's from step 2.5: this package's policy no longer categorises it. */
+    public function testBuildRefusesARuntimeFileTheInstallerOwns(): void
+    {
+        $this->writeFullScaffold();
+        file_put_contents($this->tmp . '/bin/semitexa', "#!/usr/bin/env bash\nexit 0\n");
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('uncategorised files (add them to ScaffoldManifestPolicy first): bin/semitexa');
+        (new ScaffoldManifestBuilder())->build($this->tmp);
     }
 
     public function testBuildAbortsOnUncategorisedScaffoldFile(): void
@@ -67,18 +82,18 @@ final class ScaffoldManifestBuilderTest extends TestCase
 
     public function testPreviousHashesAccumulateAcrossRebuilds(): void
     {
-        $this->writeFullScaffold(binContent: "#!/bin/sh\necho v1\n");
+        $this->writeFullScaffold(agentsContent: "# AGENTS v1\n");
         $prior = (new ScaffoldManifestBuilder())->build($this->tmp);
-        $v1Hash = $prior->entryByPath('bin/semitexa')?->currentSha256;
-        self::assertNotNull($v1Hash);
+        $v1Hash = $prior->entryByPath('AGENTS.md')?->currentSha256;
+        self::assertSame(hash('sha256', "# AGENTS v1\n"), $v1Hash);
 
-        file_put_contents($this->tmp . '/bin/semitexa', "#!/bin/sh\necho v2\n");
+        file_put_contents($this->tmp . '/AGENTS.md', "# AGENTS v2\n");
         $rebuilt = (new ScaffoldManifestBuilder())->build($this->tmp, prior: $prior);
 
-        $bin = $rebuilt->entryByPath('bin/semitexa');
-        self::assertNotNull($bin);
-        self::assertNotSame($v1Hash, $bin->currentSha256);
-        self::assertSame([$v1Hash], $bin->previousSha256, 'Old current hash must roll into previous_sha256');
+        $agents = $rebuilt->entryByPath('AGENTS.md');
+        self::assertNotNull($agents);
+        self::assertSame(hash('sha256', "# AGENTS v2\n"), $agents->currentSha256);
+        self::assertSame([$v1Hash], $agents->previousSha256, 'Old current hash must roll into previous_sha256');
     }
 
     public function testRebuildWithIdenticalContentPreservesPreviousChain(): void
@@ -87,12 +102,12 @@ final class ScaffoldManifestBuilderTest extends TestCase
         $v1 = (new ScaffoldManifestBuilder())->build($this->tmp);
         $v2 = (new ScaffoldManifestBuilder())->build($this->tmp, prior: $v1);
 
-        $bin = $v2->entryByPath('bin/semitexa');
-        $priorBin = $v1->entryByPath('bin/semitexa');
-        self::assertNotNull($bin);
-        self::assertNotNull($priorBin);
-        self::assertSame($priorBin->currentSha256, $bin->currentSha256);
-        self::assertSame($priorBin->previousSha256, $bin->previousSha256);
+        $agents = $v2->entryByPath('AGENTS.md');
+        $priorAgents = $v1->entryByPath('AGENTS.md');
+        self::assertNotNull($agents);
+        self::assertNotNull($priorAgents);
+        self::assertSame($priorAgents->currentSha256, $agents->currentSha256);
+        self::assertSame($priorAgents->previousSha256, $agents->previousSha256);
     }
 
     public function testGeneratedAtCanBeFixedForReproducibility(): void
@@ -127,11 +142,15 @@ final class ScaffoldManifestBuilderTest extends TestCase
 
     public function testShippedManifestMatchesRealScaffoldContent(): void
     {
-        // Each source update reads, rebuilt from its own files, names the same
-        // paths with the same current hashes as its shipped manifest: the
-        // installer's runtime files, and this package's agent docs.
-        // verify:accept-test-change the installer cross-check compared update's copy of the runtime files with the installer's; that copy is gone (one source, step 2), and this loop checks the installer's own files against its manifest
-        foreach (UpdateRunnerFactory::scaffoldSources(dirname(__DIR__, 4)) as $source) {
+        // This package's source, rebuilt from its own files, names the same
+        // paths with the same current hashes as its shipped manifest.
+        // verify:accept-test-change from step 2.5 of one source for bin/semitexa semitexa/installer builds its manifest from its own policy, which this builder no longer holds; its tools/build-manifest.php --check and check-manifest.php answer for it, and ShippedManifestPolicyTest still checks its hashes byte for byte
+        $sources = array_values(array_filter(
+            UpdateRunnerFactory::scaffoldSources(dirname(__DIR__, 4)),
+            static fn ($source): bool => $source->name === 'semitexa/update',
+        ));
+        self::assertCount(1, $sources);
+        foreach ($sources as $source) {
             $shipped = (new ScaffoldManifestLoader())->load($source->manifestPath);
             $rebuilt = (new ScaffoldManifestBuilder())->build($source->root, generatedAt: $shipped->generatedAt);
 
@@ -161,15 +180,11 @@ final class ScaffoldManifestBuilderTest extends TestCase
         self::assertSame(ScaffoldFileCategory::Executable, $bin->category);
     }
 
-    private function writeFullScaffold(?string $binContent = null): void
+    private function writeFullScaffold(?string $agentsContent = null): void
     {
-        $binContent ??= "#!/usr/bin/env bash\nexit 0\n";
-        file_put_contents($this->tmp . '/bin/semitexa', $binContent);
+        file_put_contents($this->tmp . '/AGENTS.md', $agentsContent ?? "# AGENTS\n");
         foreach ((new ScaffoldManifestPolicy())->defaults() as $relative => $_) {
             $absolute = $this->tmp . '/' . $relative;
-            if ($relative === 'bin/semitexa') {
-                continue;
-            }
             $dir = dirname($absolute);
             if (!is_dir($dir)) {
                 mkdir($dir, 0777, true);
