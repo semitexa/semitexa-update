@@ -281,17 +281,18 @@ final class UpdateRemovesRetiredScaffoldFilesTest extends TestCase
     #[Test]
     public function the_builder_carries_the_retired_list_over_and_a_path_shipped_again_leaves_it(): void
     {
-        file_put_contents($this->base . '/semitexa', "#!/bin/sh\n");
+        // verify:accept-test-change the path shipped again is AGENTS.md: from step 2.5 of one source for bin/semitexa this builder's policy holds the agent docs only, and the installer's builder carries its own retired list (its BuildManifestToolTest)
+        file_put_contents($this->base . '/AGENTS.md', "# AGENTS\n");
         $hash = hash('sha256', self::V1);
         $prior = new ScaffoldManifest(ScaffoldManifest::SCHEMA_VERSION, '2026-11-18T00:00:00+00:00', [], [
             'install.sh' => [$hash],
-            'bin/semitexa' => [$hash],
+            'AGENTS.md' => [$hash],
         ]);
 
-        $built = (new ScaffoldManifestBuilder())->buildFromFiles(['bin/semitexa' => $this->base . '/semitexa'], $prior);
+        $built = (new ScaffoldManifestBuilder())->buildFromFiles(['AGENTS.md' => $this->base . '/AGENTS.md'], $prior);
 
         self::assertSame(['install.sh' => [$hash]], $built->retired);
-        $shippedAgain = $built->entryByPath('bin/semitexa');
+        $shippedAgain = $built->entryByPath('AGENTS.md');
         self::assertNotNull($shippedAgain);
         self::assertSame([$hash], $shippedAgain->previousSha256, 'the versions it shipped with before stay known (review, update#116)');
         self::assertSame([['path' => 'install.sh', 'shipped_sha256' => [$hash]]], $built->toArray()['retired']);

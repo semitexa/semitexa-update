@@ -93,8 +93,11 @@ final class ShippedManifestPolicyTest extends TestCase
 
     public function testEveryManifestEntryHasAPolicyDefault(): void
     {
+        // verify:accept-test-change from step 2.5 of one source for bin/semitexa this policy covers this package's manifest only; the installer's manifest answers to the installer's own policy, which its check-manifest.php compares row by row
         $policy = (new ScaffoldManifestPolicy())->defaults();
-        foreach (array_keys($this->manifest->entries) as $path) {
+        $own = $this->ownManifest();
+        self::assertNotSame([], $own->entries);
+        foreach (array_keys($own->entries) as $path) {
             self::assertArrayHasKey(
                 $path,
                 $policy,
@@ -106,7 +109,7 @@ final class ShippedManifestPolicyTest extends TestCase
     public function testEveryPolicyDefaultHasAManifestEntry(): void
     {
         $policy = (new ScaffoldManifestPolicy())->defaults();
-        $entryPaths = array_keys($this->manifest->entries);
+        $entryPaths = array_keys($this->ownManifest()->entries);
 
         foreach (array_keys($policy) as $path) {
             self::assertContains(
@@ -144,6 +147,17 @@ final class ShippedManifestPolicyTest extends TestCase
             . implode(', ', array_keys($stale))
             . '. Regenerate the manifest with the builder.',
         );
+    }
+
+    /** This package's own manifest: the agent docs it mirrors until step 7. */
+    private function ownManifest(): ScaffoldManifest
+    {
+        foreach ($this->sources as [$root, $manifest]) {
+            if ($root === dirname(__DIR__, 4) . '/resources/scaffold') {
+                return $manifest;
+            }
+        }
+        self::fail('no source of this package among ' . implode(', ', array_column($this->sources, 0)));
     }
 
     public function testEnvDefaultIsAnEnvTemplateNotEnv(): void
