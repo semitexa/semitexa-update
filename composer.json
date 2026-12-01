@@ -12,7 +12,7 @@
     "require": {
         "php": "^8.4",
         "semitexa/core": ">=2026.11.21.1434 || dev-master",
-        "semitexa/installer": ">=2026.11.19.1455 || dev-master",
+        "semitexa/installer": ">=2026.12.01.1406 || dev-master",
         "semitexa/orm": ">=2026.11.14.1040 || dev-master",
         "symfony/console": "^6.0 || ^7.0"
     },
@@ -34,7 +34,7 @@
             "floors": {
                 "semitexa/orm": "2026.11.14.1040",
                 "semitexa/core": "2026.11.21.1434",
-                "semitexa/installer": "next"
+                "semitexa/installer": "2026.12.01.1406"
             }
         }
     },

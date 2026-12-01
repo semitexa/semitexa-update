@@ -6,7 +6,7 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.01.1406 — 2026-12-01
 
 ### Changed
 - **The agent docs now come from semitexa/installer.** `bin/semitexa update` reads one scaffold: the installer's, which since its last release ships `AGENTS.md`, `AGENTS_DOCTRINE.md`, `AI_CONTEXT.md`, `AI_ENTRY.md`, `AI_REFERENCE.md` and `CLAUDE.md`, with every version this package ever shipped and its whole retired list. A project sees no difference: an untouched doc is updated, an edited one gets the new version as `.new`, and the files this package retired are still removed. This package needs that installer release or later.
