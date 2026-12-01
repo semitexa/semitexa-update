@@ -81,6 +81,7 @@ final class UpdateRestoresTheInstallersFilesTest extends TestCase
 
         self::assertTrue($report->isSuccess(), implode('; ', $report->integrityErrors));
         self::assertSame("# our own manual\n", file_get_contents($this->project . '/AGENTS.md'));
+        self::assertNotSame('', trim((string) file_get_contents($this->project . '/AGENTS.md.new')), 'the new manual has content (review, update#132)');
         self::assertFileEquals(InstallerScaffold::directory() . '/AGENTS.md', $this->project . '/AGENTS.md.new', 'the new manual comes from semitexa/installer');
         self::assertFileDoesNotExist($this->project . '/CLAUDE.md', 'a deleted agent doc is not brought back');
     }
