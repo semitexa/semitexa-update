@@ -69,8 +69,9 @@ final class UpdateRestoresTheInstallersFilesTest extends TestCase
         self::assertSame(ScaffoldSyncOutcome::ManualReview, $report->resultByPath('.env.default')?->outcome);
     }
 
-    public function testTheAgentDocsStillComeFromThisPackage(): void
+    public function testTheAgentDocsComeFromTheInstaller(): void
     {
+        // verify:accept-test-change step 7c of one source for bin/semitexa: the agent docs moved from this package to semitexa/installer (7b), so the new manual a project gets as .new is the installer's copy; the same checks, the other source
         copy(InstallerScaffold::directory() . '/bin/semitexa', $this->project . '/bin/semitexa');
         // A project that edited its manual gets the new one beside it, as .new;
         // one that deleted it meant it, and is left without.
@@ -80,7 +81,8 @@ final class UpdateRestoresTheInstallersFilesTest extends TestCase
 
         self::assertTrue($report->isSuccess(), implode('; ', $report->integrityErrors));
         self::assertSame("# our own manual\n", file_get_contents($this->project . '/AGENTS.md'));
-        self::assertFileEquals(\dirname(__DIR__, 4) . '/resources/scaffold/AGENTS.md', $this->project . '/AGENTS.md.new', 'the new manual comes from this package');
+        self::assertNotSame('', trim((string) file_get_contents($this->project . '/AGENTS.md.new')), 'the new manual has content (review, update#132)');
+        self::assertFileEquals(InstallerScaffold::directory() . '/AGENTS.md', $this->project . '/AGENTS.md.new', 'the new manual comes from semitexa/installer');
         self::assertFileDoesNotExist($this->project . '/CLAUDE.md', 'a deleted agent doc is not brought back');
     }
 
@@ -113,7 +115,7 @@ final class UpdateRestoresTheInstallersFilesTest extends TestCase
             scaffoldClassifier: new ScaffoldFileClassifier($hasher),
             scaffoldEngine: new ScaffoldSyncEngine($hasher),
             projectRoot: $this->project,
-            scaffoldSources: UpdateRunnerFactory::scaffoldSources(\dirname(__DIR__, 4)),
+            scaffoldSources: UpdateRunnerFactory::scaffoldSources(),
         );
 
         foreach ($orchestrator->run(dryRun: false) as $stage) {
