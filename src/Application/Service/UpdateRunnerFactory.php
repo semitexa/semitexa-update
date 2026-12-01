@@ -109,7 +109,7 @@ class UpdateRunnerFactory
     public static function scaffoldSources(string $packageRoot): array
     {
         return [
-            new ScaffoldSource('semitexa/installer', InstallerScaffold::directory(), InstallerScaffold::manifestPath()),
+            new ScaffoldSource(ScaffoldSource::INSTALLER, InstallerScaffold::directory(), InstallerScaffold::manifestPath()),
             new ScaffoldSource('semitexa/update', $packageRoot . '/resources/scaffold', $packageRoot . '/resources/scaffold-manifest.json'),
         ];
     }

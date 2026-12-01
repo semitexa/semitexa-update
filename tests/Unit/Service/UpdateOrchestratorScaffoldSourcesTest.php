@@ -68,21 +68,68 @@ final class UpdateOrchestratorScaffoldSourcesTest extends TestCase
         self::assertSame(self::DOC_NEW, file_get_contents($this->base . '/project/AGENTS.md'));
     }
 
-    public function testAPathBothSourcesShipIsAnIntegrityErrorAndNothingIsWritten(): void
+    // verify:accept-test-change step 7a of one source for bin/semitexa (Fable's design review, 01.12): a path the installer and update both ship is now the installer's, so the old "shipped by both" error holds only for two sources neither of which is the installer, tested below
+    /**
+     * The agent docs move into the installer, and a project can meet the
+     * installer that ships them before the update that stops shipping them:
+     * the installer's copy wins, and every version update shipped stays
+     * known, so an untouched copy at one of them is replaced, not taken for an edit.
+     */
+    public function testAPathTheInstallerAndUpdateBothShipIsTheInstallersAndKeepsUpdatesHistory(): void
     {
-        $this->source('update', [
-            'AGENTS.md' => [self::DOC_NEW, [self::DOC_OLD], 'agent_docs'],
+        $docMid = "# Agents, shipped by update\n";
+        $this->source('installer', [
             'bin/semitexa' => [self::BIN_NEW, [self::BIN_OLD], 'executable'],
+            'AGENTS.md' => [self::DOC_NEW, [], 'agent_docs'],
         ]);
+        $this->source('update', ['AGENTS.md' => [$docMid, [self::DOC_OLD], 'agent_docs']]);
         $orchestrator = $this->orchestrator();
 
         $plan = $orchestrator->plan()->scaffoldPlan;
         self::assertNotNull($plan);
-        self::assertContains('bin/semitexa is shipped by both semitexa/installer and semitexa/update.', $plan->integrityErrors);
+        self::assertSame([], $plan->integrityErrors);
+        self::assertCount(1, array_filter($plan->entries, static fn ($entry): bool => $entry->path === 'AGENTS.md'), 'planned once, by the installer');
+
+        $report = $this->scaffoldStage($orchestrator->run(dryRun: false));
+        self::assertTrue($report->isSuccess(), implode('; ', $report->integrityErrors));
+        self::assertSame(ScaffoldSyncOutcome::Applied, $report->resultByPath('AGENTS.md')?->outcome, 'DOC_OLD is a version update shipped: replaced, not an edit');
+        self::assertSame(self::DOC_NEW, file_get_contents($this->base . '/project/AGENTS.md'));
+    }
+
+    public function testAPathTwoSourcesShipNeitherOfThemTheInstallerIsAnIntegrityErrorAndNothingIsWritten(): void
+    {
+        $this->source('installer', ['bin/semitexa' => [self::BIN_NEW, [self::BIN_OLD], 'executable']]);
+        $this->source('update', [
+            'AGENTS.md' => [self::DOC_NEW, [self::DOC_OLD], 'agent_docs'],
+            'bin/semitexa' => [self::BIN_NEW, [self::BIN_OLD], 'executable'],
+        ]);
+        $orchestrator = $this->orchestrator(['semitexa/scaffold-a', 'semitexa/scaffold-b']);
+
+        $plan = $orchestrator->plan()->scaffoldPlan;
+        self::assertNotNull($plan);
+        self::assertContains('bin/semitexa is shipped by both semitexa/scaffold-a and semitexa/scaffold-b.', $plan->integrityErrors);
 
         $report = $this->scaffoldStage($orchestrator->run(dryRun: false));
         self::assertFalse($report->isSuccess());
         $this->assertProjectUntouched();
+    }
+
+    /** Fable's review of step 7: a path both sources retire was planned twice. */
+    public function testAPathBothSourcesRetireIsRemovedOnceWithEitherVersion(): void
+    {
+        $gone = "version: '2'\n";
+        $this->source('installer', ['bin/semitexa' => [self::BIN_NEW, [self::BIN_OLD], 'executable']], retired: ['docker-compose.gone.yml' => ["version: '1'\n"]]);
+        $this->source('update', ['AGENTS.md' => [self::DOC_NEW, [self::DOC_OLD], 'agent_docs']], retired: ['docker-compose.gone.yml' => [$gone]]);
+        $this->project('docker-compose.gone.yml', $gone);
+        $orchestrator = $this->orchestrator();
+
+        $plan = $orchestrator->plan()->scaffoldPlan;
+        self::assertNotNull($plan);
+        self::assertCount(1, array_filter($plan->entries, static fn ($entry): bool => $entry->path === 'docker-compose.gone.yml'));
+
+        $report = $this->scaffoldStage($orchestrator->run(dryRun: false));
+        self::assertTrue($report->isSuccess(), implode('; ', $report->integrityErrors));
+        self::assertFileDoesNotExist($this->base . '/project/docker-compose.gone.yml', 'the version update retired is known to the one plan');
     }
 
     public function testAnIntegrityFailureInOneSourceStopsTheOther(): void
@@ -253,7 +300,8 @@ final class UpdateOrchestratorScaffoldSourcesTest extends TestCase
         file_put_contents($file, $content);
     }
 
-    private function orchestrator(): UpdateOrchestrator
+    /** @param array{string, string} $names the two sources, as messages name them */
+    private function orchestrator(array $names = [ScaffoldSource::INSTALLER, 'semitexa/update']): UpdateOrchestrator
     {
         $hasher = new ScaffoldHasher();
         $db = new SqliteAdapter('sqlite::memory:');
@@ -284,8 +332,8 @@ final class UpdateOrchestratorScaffoldSourcesTest extends TestCase
             scaffoldEngine: new ScaffoldSyncEngine($hasher),
             projectRoot: $this->base . '/project',
             scaffoldSources: [
-                new ScaffoldSource('semitexa/installer', $this->base . '/installer/scaffold', $this->base . '/installer/scaffold-manifest.json'),
-                new ScaffoldSource('semitexa/update', $this->base . '/update/scaffold', $this->base . '/update/scaffold-manifest.json'),
+                new ScaffoldSource($names[0], $this->base . '/installer/scaffold', $this->base . '/installer/scaffold-manifest.json'),
+                new ScaffoldSource($names[1], $this->base . '/update/scaffold', $this->base . '/update/scaffold-manifest.json'),
             ],
         );
     }

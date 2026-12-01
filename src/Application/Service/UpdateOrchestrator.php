@@ -461,9 +461,11 @@ final class UpdateOrchestrator
      * A manifest that cannot be read is an integrity error, not an exception: the
      * command plans before it runs, and composer, the one way to a manifest this
      * update can read, runs before the scaffold stage (Fable's review of the step 2
-     * plan, D3). A path two sources ship is an integrity error. A path one source
-     * retires and another ships is shipped: with packages of different releases the
-     * newer one ships it again.
+     * plan, D3). A path two sources ship is the installer's when one of them is
+     * the installer, every version the other shipped kept in its history, and an
+     * integrity error otherwise. A path one source retires and another ships is
+     * shipped: with packages of different releases the newer one ships it again.
+     * A path two sources retire is removed once.
      *
      * @return array{ScaffoldSyncPlan, list<array{ScaffoldSource, ScaffoldSyncPlan}>}|null
      */
@@ -487,32 +489,67 @@ final class UpdateOrchestrator
         }
         /** @var array<string, string> $shippedBy */
         $shippedBy = [];
+        /** @var array<string, array<string, true>> $yielded source => the paths it ships that the installer ships too */
+        $yielded = [];
+        /** @var array<string, list<string>> $retiredHashes path => every version a source retired it with, or shipped it at before yielding it */
+        $retiredHashes = [];
         foreach ($loaded as [$source, $manifest]) {
             foreach ($manifest->paths() as $path) {
-                if (isset($shippedBy[$path])) {
-                    $errors[] = "{$path} is shipped by both {$shippedBy[$path]} and {$source->name}.";
+                $owner = $shippedBy[$path] ?? null;
+                if ($owner === null) {
+                    $shippedBy[$path] = $source->name;
                     continue;
                 }
-                $shippedBy[$path] = $source->name;
+                // The installer wins a path the other source still ships: the
+                // agent docs move to it, and a project can meet the installer
+                // that ships them before the update that stops (step 7a).
+                $winner = match (ScaffoldSource::INSTALLER) {
+                    $owner => $owner,
+                    $source->name => $source->name,
+                    default => null,
+                };
+                if ($winner === null) {
+                    $errors[] = "{$path} is shipped by both {$owner} and {$source->name}.";
+                    continue;
+                }
+                $loser = $winner === $owner ? $source->name : $owner;
+                $yielded[$loser][$path] = true;
+                $shippedBy[$path] = $winner;
+                // Every version the losing source shipped stays known, so an
+                // untouched copy at one of them is replaced, not taken for an edit.
+                foreach ($loaded as [$other, $otherManifest]) {
+                    $entry = $other->name === $loser ? ($otherManifest->entries[$path] ?? null) : null;
+                    if ($entry !== null) {
+                        $retiredHashes[$path] = array_values(array_unique([...($retiredHashes[$path] ?? []), $entry->currentSha256, ...$entry->previousSha256]));
+                    }
+                }
             }
         }
 
-        /** @var array<string, list<string>> $retiredHashes path => every version a source retired it with */
-        $retiredHashes = [];
         foreach ($loaded as [, $manifest]) {
             foreach ($manifest->retired as $path => $hashes) {
                 $retiredHashes[$path] = array_values(array_unique([...($retiredHashes[$path] ?? []), ...$hashes]));
             }
         }
+        /** @var array<string, string> $retiredBy path => the one source that plans its removal */
+        $retiredBy = [];
 
         $parts = [];
         $planEntries = [];
         foreach ($loaded as [$source, $manifest]) {
-            $retired = array_diff_key($manifest->retired, $shippedBy);
+            // A path two sources retire is planned once, by the first, with
+            // every version either retired it with (Fable's review of step 7).
+            $retired = [];
+            foreach (array_diff_key($manifest->retired, $shippedBy) as $path => $hashes) {
+                $retiredBy[$path] ??= $source->name;
+                if ($retiredBy[$path] === $source->name) {
+                    $retired[$path] = $retiredHashes[$path] ?? $hashes;
+                }
+            }
             // A path shipped again keeps the versions it was retired with, so an
             // untouched old copy is replaced, not taken for an edit: what the
             // builder does within one manifest (review, update#116).
-            $fileEntries = $manifest->entries;
+            $fileEntries = array_diff_key($manifest->entries, $yielded[$source->name] ?? []);
             foreach (array_intersect_key($fileEntries, $retiredHashes) as $path => $entry) {
                 $previous = array_values(array_unique([...$entry->previousSha256, ...array_diff($retiredHashes[$path], [$entry->currentSha256])]));
                 if ($previous !== $entry->previousSha256) {
