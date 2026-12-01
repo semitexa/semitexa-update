@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Update\Tests\Unit\Service\Scaffold;
 
+use Semitexa\Update\Domain\Model\Scaffold\ScaffoldSource;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldHasher;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldManifestLoader;
@@ -43,11 +44,28 @@ final class ShippedManifestPolicyTest extends TestCase
     {
         $loader = new ScaffoldManifestLoader();
         $entries = [];
+        $shippedBy = [];
         foreach (UpdateRunnerFactory::scaffoldSources(dirname(__DIR__, 4)) as $source) {
             $manifest = $loader->load($source->manifestPath);
             $this->sources[] = [$source->root, $manifest];
-            self::assertSame([], array_intersect_key($entries, $manifest->entries), "{$source->name} ships a path another source ships too");
-            $entries += $manifest->entries;
+            // A path the installer ships too is the installer's (step 7a,
+            // UpdateOrchestrator::planScaffoldSources): the agent docs move into it,
+            // and until step 7c both ship them. Any other overlap is still an error.
+            $clashing = [];
+            foreach (array_intersect_key($entries, $manifest->entries) as $path => $entry) {
+                if ($shippedBy[$path] !== ScaffoldSource::INSTALLER && $source->name !== ScaffoldSource::INSTALLER) {
+                    $clashing[] = $path;
+                }
+            }
+            self::assertSame([], $clashing, "{$source->name} ships a path another source ships too");
+            foreach (array_keys($manifest->entries) as $path) {
+                $shippedBy[$path] ??= $source->name;
+                if ($source->name === ScaffoldSource::INSTALLER) {
+                    $shippedBy[$path] = $source->name;
+                }
+            }
+            // The installer's entry is the one a project gets.
+            $entries = $source->name === ScaffoldSource::INSTALLER ? $manifest->entries + $entries : $entries + $manifest->entries;
         }
         self::assertCount(2, $this->sources);
         $this->manifest = new ScaffoldManifest(ScaffoldManifest::SCHEMA_VERSION, $this->sources[0][1]->generatedAt, $entries);
