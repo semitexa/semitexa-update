@@ -14,6 +14,14 @@ namespace Semitexa\Update\Domain\Model\Scaffold;
  */
 final readonly class ScaffoldSource
 {
+    /**
+     * The source that wins a path two sources ship. The agent docs move from
+     * this package's source into the installer's (step 7 of one source for
+     * bin/semitexa), and a project can meet the installer that ships them
+     * before the update that stops shipping them.
+     */
+    public const INSTALLER = 'semitexa/installer';
+
     public function __construct(
         /** The package it comes from, as messages name it. */
         public string $name,
