@@ -65,7 +65,6 @@ class UpdateRunnerFactory
     {
         $projectRoot = ProjectRoot::get();
         $hasher = new ScaffoldHasher();
-        $packageRoot = $this->packageRoot();
 
         return new UpdateOrchestrator(
             runner: $this->create($connection, $semitexaVersion),
@@ -77,7 +76,7 @@ class UpdateRunnerFactory
             scaffoldClassifier: new ScaffoldFileClassifier($hasher),
             scaffoldEngine: new ScaffoldSyncEngine($hasher),
             projectRoot: $projectRoot,
-            scaffoldSources: self::scaffoldSources($packageRoot),
+            scaffoldSources: self::scaffoldSources(),
             composerRunner: new ComposerUpdateRunner(
                 executor: new InContainerComposerExecutor(),
                 resolver: new PackagistVersionResolver(),
@@ -97,20 +96,19 @@ class UpdateRunnerFactory
     }
 
     /**
-     * Where the scaffold comes from, in order.
+     * Where the scaffold comes from.
      *
-     * semitexa/installer owns bin/semitexa, the Dockerfile and the Compose files
-     * (step 2 of one source for bin/semitexa): this package reads them, and their
-     * manifest, from wherever Composer installed it. Its own resources/scaffold
-     * keeps the agents' docs until step 7, and its manifest the retired list.
+     * semitexa/installer owns every file a project's scaffold holds (one source
+     * for bin/semitexa): this package reads them, their manifest and the retired
+     * list from wherever Composer installed it. From step 7c this package ships
+     * no scaffold of its own; the agent docs went to the installer in 7b.
      *
      * @return list<ScaffoldSource>
      */
-    public static function scaffoldSources(string $packageRoot): array
+    public static function scaffoldSources(): array
     {
         return [
             new ScaffoldSource(ScaffoldSource::INSTALLER, InstallerScaffold::directory(), InstallerScaffold::manifestPath()),
-            new ScaffoldSource('semitexa/update', $packageRoot . '/resources/scaffold', $packageRoot . '/resources/scaffold-manifest.json'),
         ];
     }
 
@@ -183,15 +181,5 @@ class UpdateRunnerFactory
         } catch (\Throwable) {
             return null;
         }
-    }
-
-    /**
-     * Returns the on-disk root of the `semitexa/update` package itself.
-     * Works whether the package is checked out at `packages/semitexa-update`
-     * (dev monorepo) or installed at `vendor/semitexa/update` (downstream).
-     */
-    private function packageRoot(): string
-    {
-        return dirname(__DIR__, 3);
     }
 }

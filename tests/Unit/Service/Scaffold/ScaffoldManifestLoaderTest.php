@@ -194,13 +194,12 @@ final class ScaffoldManifestLoaderTest extends TestCase
 
     public function testShippedManifestParsesCleanly(): void
     {
-        // Both manifests update reads: its own (the agent docs and the retired
-        // list), and semitexa/installer's, which carries bin/semitexa.
-        $own = (new ScaffoldManifestLoader())->load(dirname(__DIR__, 4) . '/resources/scaffold-manifest.json');
-        self::assertContains('AGENTS.md', $own->paths());
-        self::assertNotSame([], $own->retired);
-
+        // verify:accept-test-change step 7c of one source for bin/semitexa: update reads one manifest, semitexa/installer's, which now carries the agent docs and the retired list too; the same checks, on that manifest
+        // The one manifest update reads: semitexa/installer's, with bin/semitexa,
+        // the agent docs (step 7b) and the retired list.
         $manifest = (new ScaffoldManifestLoader())->load(InstallerScaffold::manifestPath());
+        self::assertContains('AGENTS.md', $manifest->paths());
+        self::assertNotSame([], $manifest->retired);
 
         self::assertContains('bin/semitexa', $manifest->paths());
         $bin = $manifest->entryByPath('bin/semitexa');

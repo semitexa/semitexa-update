@@ -25,6 +25,8 @@ final class InstallerKeepsEveryVersionUpdateShippedTest extends TestCase
 {
     private const FIXTURE = __DIR__ . '/Fixtures/runtime-hashes-when-the-installer-took-over.json';
 
+    private const DOCS_FIXTURE = __DIR__ . '/Fixtures/agent-docs-and-retired-when-update-dropped-its-source.json';
+
     public function testTheInstallersManifestKnowsEveryVersionUpdateEverShipped(): void
     {
         $frozen = json_decode((string) file_get_contents(self::FIXTURE), true, flags: JSON_THROW_ON_ERROR);
@@ -57,18 +59,67 @@ final class InstallerKeepsEveryVersionUpdateShippedTest extends TestCase
         self::assertSame([], $forgotten, 'semitexa/installer forgot versions projects may hold');
     }
 
-    public function testUpdateReadsTheInstallersScaffoldFirstAndItsOwnDocsAfter(): void
+    /**
+     * Step 7c: this package's own manifest went, with the agent docs' history
+     * and the retired list. Both were seeded into the installer's in 7b, and the
+     * second fixture is what update's manifest held when it went.
+     */
+    public function testTheInstallersManifestKnowsEveryAgentDocVersionAndEveryRetiredPathUpdateShipped(): void
     {
-        $packageRoot = \dirname(__DIR__, 4);
+        $frozen = json_decode((string) file_get_contents(self::DOCS_FIXTURE), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($frozen);
+        self::assertIsArray($frozen['files'] ?? null);
+        self::assertIsArray($frozen['retired'] ?? null);
+        self::assertSame(['AGENTS.md', 'AGENTS_DOCTRINE.md', 'AI_CONTEXT.md', 'AI_ENTRY.md', 'AI_REFERENCE.md', 'CLAUDE.md'], array_keys($frozen['files']));
 
-        $sources = UpdateRunnerFactory::scaffoldSources($packageRoot);
+        $installer = (new ScaffoldManifestLoader())->load(InstallerScaffold::manifestPath());
+        $forgotten = [];
+        $checked = 0;
+        foreach ($frozen['files'] as $path => $hashes) {
+            self::assertIsString($path);
+            self::assertIsArray($hashes);
+            $entry = $installer->entryByPath($path);
+            $known = $entry === null ? [] : [$entry->currentSha256, ...$entry->previousSha256];
+            $known = [...$known, ...($installer->retired[$path] ?? [])];
+            foreach ($hashes as $hash) {
+                $checked++;
+                if (!in_array($hash, $known, true)) {
+                    $forgotten[] = "{$path} {$hash}";
+                }
+            }
+        }
+        $unretired = [];
+        foreach ($frozen['retired'] as $path => $hashes) {
+            self::assertIsString($path);
+            self::assertIsArray($hashes);
+            $retired = $installer->retired[$path] ?? [];
+            foreach ($hashes as $hash) {
+                $checked++;
+                // A retired path removes only a copy with a hash it knows; one
+                // lost hash leaves that copy in a project for good.
+                if (!in_array($hash, $retired, true)) {
+                    $unretired[] = "{$path} {$hash}";
+                }
+            }
+        }
 
-        self::assertSame(['semitexa/installer', 'semitexa/update'], array_map(static fn (ScaffoldSource $s): string => $s->name, $sources));
+        // Exact: 105 versions of the six docs and 304 of the 58 retired paths.
+        self::assertSame(105 + 304, $checked, 'the fixture lost its history');
+        self::assertCount(58, $frozen['retired']);
+        self::assertSame([], $forgotten, 'semitexa/installer forgot versions of the agent docs projects may hold');
+        self::assertSame([], $unretired, 'semitexa/installer no longer retires what semitexa/update retired');
+    }
+
+    public function testUpdateReadsTheInstallersScaffoldAlone(): void
+    {
+        // verify:accept-test-change step 7c of one source for bin/semitexa: this package's own source (its agent docs) went; the installer is the one source, and still the only one with bin/semitexa
+        $sources = UpdateRunnerFactory::scaffoldSources();
+
+        self::assertSame(['semitexa/installer'], array_map(static fn (ScaffoldSource $s): string => $s->name, $sources));
         self::assertSame(InstallerScaffold::directory(), $sources[0]->root);
         self::assertSame(InstallerScaffold::manifestPath(), $sources[0]->manifestPath);
-        self::assertSame($packageRoot . '/resources/scaffold', $sources[1]->root);
-        self::assertSame($packageRoot . '/resources/scaffold-manifest.json', $sources[1]->manifestPath);
         self::assertFileExists($sources[0]->root . '/bin/semitexa');
-        self::assertFileDoesNotExist($sources[1]->root . '/bin/semitexa', 'bin/semitexa has one source');
+        self::assertFileExists($sources[0]->root . '/AGENTS.md');
+        self::assertDirectoryDoesNotExist(\dirname(__DIR__, 4) . '/resources/scaffold', 'this package ships no scaffold of its own');
     }
 }

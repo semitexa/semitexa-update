@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Semitexa\Update\Tests\Unit\Service\Scaffold;
 
+use Semitexa\Installer\Application\Service\Scaffold as InstallerScaffold;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Update\Application\Console\Command\UpdateCommand;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldFileClassifier;
-use Semitexa\Update\Application\Service\Scaffold\ScaffoldManifestBuilder;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldManifestLoader;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldSyncEngine;
 use Semitexa\Update\Domain\Enum\ScaffoldSyncAction;
@@ -279,29 +279,10 @@ final class UpdateRemovesRetiredScaffoldFilesTest extends TestCase
     }
 
     #[Test]
-    public function the_builder_carries_the_retired_list_over_and_a_path_shipped_again_leaves_it(): void
-    {
-        // verify:accept-test-change the path shipped again is AGENTS.md: from step 2.5 of one source for bin/semitexa this builder's policy holds the agent docs only, and the installer's builder carries its own retired list (its BuildManifestToolTest)
-        file_put_contents($this->base . '/AGENTS.md', "# AGENTS\n");
-        $hash = hash('sha256', self::V1);
-        $prior = new ScaffoldManifest(ScaffoldManifest::SCHEMA_VERSION, '2026-11-18T00:00:00+00:00', [], [
-            'install.sh' => [$hash],
-            'AGENTS.md' => [$hash],
-        ]);
-
-        $built = (new ScaffoldManifestBuilder())->buildFromFiles(['AGENTS.md' => $this->base . '/AGENTS.md'], $prior);
-
-        self::assertSame(['install.sh' => [$hash]], $built->retired);
-        $shippedAgain = $built->entryByPath('AGENTS.md');
-        self::assertNotNull($shippedAgain);
-        self::assertSame([$hash], $shippedAgain->previousSha256, 'the versions it shipped with before stay known (review, update#116)');
-        self::assertSame([['path' => 'install.sh', 'shipped_sha256' => [$hash]]], $built->toArray()['retired']);
-    }
-
-    #[Test]
     public function the_shipped_manifest_retires_the_frameworks_own_files(): void
     {
-        $manifest = (new ScaffoldManifestLoader())->load(dirname(__DIR__, 4) . '/resources/scaffold-manifest.json');
+        // verify:accept-test-change step 7c of one source for bin/semitexa: the retired list update reads is the installer's (seeded whole from this package's in 7b), and the builder test that carried it over went with this package's builder; the installer's BuildManifestToolTest covers the carry-over
+        $manifest = (new ScaffoldManifestLoader())->load(InstallerScaffold::manifestPath());
 
         foreach (['install.sh', 'SECURITY.md', 'src/Capabilities.php', 'src/Application/Console/Command/InitCommand.php', '.github/workflows/stack-smoke.yml', 'tools/stack-smoke.sh', 'tests/Unit/Scaffold/SwoolePinnedTest.php'] as $path) {
             self::assertArrayHasKey($path, $manifest->retired, $path);
