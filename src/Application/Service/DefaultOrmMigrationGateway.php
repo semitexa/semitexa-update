@@ -38,7 +38,7 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
     {
         try {
             $orm = $this->connections->manager($connection);
-            $codeSchema = $orm->getSchemaCollector()->collect();
+            $codeSchema = self::collectOrRefuse($orm);
             $diff = $orm->getSchemaComparator()->compare($codeSchema);
 
             if ($diff->isEmpty()) {
@@ -60,6 +60,8 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
                 destructiveOperations: count($destructive),
                 summary: $plan->getSummary(),
             );
+        } catch (UpdateException $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw new UpdateException(
                 'OrmMigrationGateway::inspect failed: ' . $e->getMessage(),
@@ -76,13 +78,16 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
     ): SchemaSyncResult {
         try {
             $orm = $this->connections->manager($connection);
-            $codeSchema = $orm->getSchemaCollector()->collect();
+            // Before the lock and before any DDL, as orm:sync refuses.
+            $codeSchema = self::collectOrRefuse($orm);
 
             // Compare, plan and apply under the schema lock: nodes updating
             // together must not run the same DDL twice. A dry run takes none.
             $cycle = fn (): SchemaSyncResult => $this->compareAndApply($orm, $codeSchema, $allowDestructive, $dryRun);
 
             return $dryRun ? $cycle() : (new SchemaSyncLock($orm))->run($cycle);
+        } catch (UpdateException $e) {
+            throw $e;
         } catch (Throwable $e) {
             throw new UpdateException(
                 'OrmMigrationGateway::synchronize failed: ' . $e->getMessage(),
@@ -90,6 +95,30 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
                 $e,
             );
         }
+    }
+
+    /**
+     * The schema the code declares, or a refusal naming every error the
+     * collector found, as orm:sync refuses. A class that carries #[FromTable]
+     * but cannot be loaded is left out of the schema it returns, so syncing
+     * past the error would plan that table as gone: marked deprecated, and
+     * dropped by a later run with --allow-destructive.
+     *
+     * @return array<string, \Semitexa\Orm\Domain\Model\TableDefinition>
+     */
+    private static function collectOrRefuse(OrmManager $orm): array
+    {
+        $collector = $orm->getSchemaCollector();
+        $codeSchema = $collector->collect();
+        $errors = $collector->getErrors();
+        if ($errors !== []) {
+            throw new UpdateException(
+                "The schema has errors, so the update syncs nothing (orm:sync refuses the same):\n - "
+                . implode("\n - ", $errors),
+            );
+        }
+
+        return $codeSchema;
     }
 
     /**
