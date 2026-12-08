@@ -6,7 +6,7 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.08.0801 — 2026-12-08
 
 ### Fixed
 - **`bin/semitexa update` refuses a schema with errors, as `orm:sync` does.** The ORM stage read only the tables the collector returned and went on. A `#[FromTable]` class that cannot be loaded is left out of those tables, so its table was planned as gone and marked deprecated. Now the plan, a dry run and the run itself stop with the error list, before the schema lock and any DDL.
