@@ -11,6 +11,7 @@ use Semitexa\Update\Discovery\DiscoveredPatch;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Exception\UpdateException;
 use Semitexa\Update\Domain\Model\Plan;
+use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -27,12 +28,24 @@ final class UpdatePlanCommand extends BaseCommand
     protected function configure(): void
     {
         $this->addOption('connection', 'c', InputOption::VALUE_REQUIRED, 'Connection name for the journal', 'default');
+        $this->addOption('json', null, InputOption::VALUE_NONE, 'Print the plan as one JSON envelope (see UpdateMachineReport)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $io = new SymfonyStyle($input, $output);
         $connection = (string) ($input->getOption('connection') ?: 'default');
+
+        // One envelope whatever goes wrong: a refused connection, an unreadable
+        // installed.json or a bad setting answers `failed`, never a stack trace.
+        if ($input->getOption('json') === true) {
+            try {
+                return $this->answerJson($output, $connection);
+            } catch (\Throwable $e) {
+                $output->writeln(UpdateMachineReport::failure('update:plan', $e->getMessage()), OutputInterface::OUTPUT_RAW);
+                return Command::FAILURE;
+            }
+        }
 
         try {
             $plan = $this->runnerFactory->create($connection)->plan();
@@ -42,6 +55,14 @@ final class UpdatePlanCommand extends BaseCommand
         }
 
         $this->render($io, $plan);
+
+        return Command::SUCCESS;
+    }
+
+    private function answerJson(OutputInterface $output, string $connection): int
+    {
+        $report = UpdateMachineReport::plan($this->runnerFactory->create($connection)->plan());
+        $output->writeln(UpdateMachineReport::encode('update:plan', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
 
         return Command::SUCCESS;
     }

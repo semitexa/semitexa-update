@@ -6,6 +6,11 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- **`update:status --json` and `update:plan --json`** print one envelope on one line: `schema_version`, `command`, `outcome` and `data`. A script, a CI job or an agent can read the installed release set, the update policy (automatic or manual, and the channel), the patches per phase, failed patches, the last applied patch and the last run without parsing tables. `update:plan` answers `nothing_to_do` or `pending` and lists each pending patch with its phase and whether it can be reversed. A field is renamed or removed only with a new `schema_version`; a test holds both shapes.
+
 ## 2026.12.08.0801 — 2026-12-08
 
 ### Fixed

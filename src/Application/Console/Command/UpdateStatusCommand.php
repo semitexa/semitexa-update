@@ -11,6 +11,8 @@ use Semitexa\Update\Application\Service\Packaging\Releases\Support\InstalledSemi
 use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Exception\UpdateException;
+use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
+use Semitexa\Update\Application\Service\Packaging\Releases\Support\ProjectDeploymentConfigLoader;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -27,12 +29,24 @@ final class UpdateStatusCommand extends BaseCommand
     protected function configure(): void
     {
         $this->addOption('connection', 'c', InputOption::VALUE_REQUIRED, 'Connection name for the journal', 'default');
+        $this->addOption('json', null, InputOption::VALUE_NONE, 'Print the status as one JSON envelope (see UpdateMachineReport)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $io = new SymfonyStyle($input, $output);
         $connection = (string) ($input->getOption('connection') ?: 'default');
+
+        // One envelope whatever goes wrong: a refused connection, an unreadable
+        // installed.json or a bad setting answers `failed`, never a stack trace.
+        if ($input->getOption('json') === true) {
+            try {
+                return $this->answerJson($output, $connection);
+            } catch (\Throwable $e) {
+                $output->writeln(UpdateMachineReport::failure('update:status', $e->getMessage()), OutputInterface::OUTPUT_RAW);
+                return Command::FAILURE;
+            }
+        }
 
         try {
             $plan = $this->runnerFactory->create($connection)->plan();
@@ -92,6 +106,27 @@ final class UpdateStatusCommand extends BaseCommand
      * One-look context above the patch table: installed release set, updater
      * version, and the last recorded update run.
      */
+    private function answerJson(OutputInterface $output, string $connection): int
+    {
+        $plan = $this->runnerFactory->create($connection)->plan();
+        try {
+            $recent = $this->runnerFactory->runJournal($connection)->findRecent(1);
+            $lastRun = $recent[0] ?? null;
+        } catch (\Throwable $e) {
+            $lastRun = 'run journal unavailable: ' . $e->getMessage();
+        }
+        $report = UpdateMachineReport::status(
+            $plan,
+            UpdateRunnerFactory::installedUpdaterVersion(),
+            (new InstalledSemitexaPackageReader())->read($this->getProjectRoot()),
+            (new ProjectDeploymentConfigLoader())->load(),
+            $lastRun,
+        );
+        $output->writeln(UpdateMachineReport::encode('update:status', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
+
+        return $report['outcome'] === 'ok' ? Command::SUCCESS : Command::FAILURE;
+    }
+
     private function renderOverview(SymfonyStyle $io, string $connection): void
     {
         $updater = UpdateRunnerFactory::installedUpdaterVersion();
