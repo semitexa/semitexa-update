@@ -17,6 +17,9 @@ use Semitexa\Update\Domain\Model\DeploymentConfig;
 use Semitexa\Update\Domain\Model\JournalEntry;
 use Semitexa\Update\Domain\Model\Plan;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
+use Semitexa\Update\Application\Service\UpdateRunner;
+use Semitexa\Update\Application\Service\UpdateRunnerFactory;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * The contract of `update:status --json` and `update:plan --json`. A caller
@@ -138,6 +141,35 @@ final class UpdateMachineReportTest extends TestCase
     }
 
     #[Test]
+    public function a_semantic_version_names_no_release_date(): void
+    {
+        $report = UpdateMachineReport::status(
+            new Plan([], [], []),
+            null,
+            ['semitexa/core' => '2026.12.11.2245', 'semitexa/extra' => '1.10.0-beta'],
+            new DeploymentConfig(false, 'stable', 'packagist', null, null, null),
+            null,
+        );
+
+        self::assertSame(['dates' => ['2026.12.11'], 'packages' => [
+            ['package' => 'semitexa/core', 'version' => '2026.12.11.2245'],
+            ['package' => 'semitexa/extra', 'version' => '1.10.0-beta'],
+        ]], $report['data']['release_set']);
+    }
+
+    #[Test]
+    public function a_description_that_is_not_utf8_keeps_the_envelope(): void
+    {
+        $report = UpdateMachineReport::plan(new Plan(['apply' => [self::patch('cafe', UpdatePhase::Apply, "caf\xE9")]], [], []));
+
+        /** @var array{outcome: string, data: array{pending: list<array{description: string}>}} $decoded */
+        $decoded = json_decode(UpdateMachineReport::encode('update:plan', $report['outcome'], $report['data']), true, flags: JSON_THROW_ON_ERROR);
+
+        self::assertSame('pending', $decoded['outcome']);
+        self::assertSame("caf\u{FFFD}", $decoded['data']['pending'][0]['description']);
+    }
+
+    #[Test]
     public function a_workspace_without_vendor_packages_and_without_runs_says_so(): void
     {
         $report = UpdateMachineReport::status(new Plan([], [], []), null, [], new DeploymentConfig(false, 'stable', 'packagist', null, null, null), null);
@@ -155,6 +187,36 @@ final class UpdateMachineReportTest extends TestCase
             $command = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
             (new \ReflectionMethod(\Symfony\Component\Console\Command\Command::class, '__construct'))->invoke($command, 'x');
             self::assertTrue($command->getDefinition()->hasOption('json'), $class . ' takes --json');
+        }
+    }
+
+    #[Test]
+    public function a_refused_database_connection_still_answers_with_an_envelope(): void
+    {
+        foreach (['update:plan' => UpdatePlanCommand::class, 'update:status' => UpdateStatusCommand::class] as $name => $class) {
+            $factory = new class () extends UpdateRunnerFactory {
+                public function __construct()
+                {
+                }
+
+                public function create(string $connection = 'default', ?string $semitexaVersion = null): UpdateRunner
+                {
+                    throw new \PDOException('SQLSTATE[HY000] [2002] Connection refused');
+                }
+            };
+            $command = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
+            (new \ReflectionMethod(\Symfony\Component\Console\Command\Command::class, '__construct'))->invoke($command, $name);
+            (new \ReflectionProperty($class, 'runnerFactory'))->setValue($command, $factory);
+            $tester = new CommandTester($command);
+
+            $exit = $tester->execute(['--json' => true]);
+
+            self::assertSame(1, $exit, $name);
+            self::assertSame(
+                ['schema_version' => 1, 'command' => $name, 'outcome' => 'failed', 'data' => ['error' => 'SQLSTATE[HY000] [2002] Connection refused']],
+                json_decode(trim($tester->getDisplay()), true, flags: JSON_THROW_ON_ERROR),
+                $name,
+            );
         }
     }
 

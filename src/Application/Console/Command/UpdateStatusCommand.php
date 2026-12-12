@@ -46,6 +46,13 @@ final class UpdateStatusCommand extends BaseCommand
             }
             $io->error($e->getMessage());
             return Command::FAILURE;
+        } catch (\Throwable $e) {
+            // A refused database connection is not an UpdateException; a JSON caller still gets its envelope.
+            if ($input->getOption('json') !== true) {
+                throw $e;
+            }
+            $output->writeln(UpdateMachineReport::failure('update:status', $e->getMessage()), OutputInterface::OUTPUT_RAW);
+            return Command::FAILURE;
         }
 
         if ($input->getOption('json') === true) {

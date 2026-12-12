@@ -44,7 +44,8 @@ final class UpdateMachineReport
      */
     public static function encode(string $command, string $outcome, array $data): string
     {
-        return json_encode(self::envelope($command, $outcome, $data), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        // A patch description is free text: a byte that is not UTF-8 must not cost the caller its envelope.
+        return json_encode(self::envelope($command, $outcome, $data), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /** A command that could not produce its answer. */
@@ -113,7 +114,14 @@ final class UpdateMachineReport
         }
 
         ksort($installed);
-        $dates = array_values(array_unique(array_map(static fn (string $v): string => substr($v, 0, 10), $installed)));
+        // A release date only from a date version (2026.12.11.2245); a semantic version names none.
+        $dates = [];
+        foreach ($installed as $version) {
+            if (preg_match('/^(\d{4}\.\d{2}\.\d{2})(?:\.|$)/', $version, $m) === 1) {
+                $dates[$m[1]] = true;
+            }
+        }
+        $dates = array_keys($dates);
         sort($dates);
 
         return [
