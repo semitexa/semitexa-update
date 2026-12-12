@@ -24,6 +24,7 @@ use Semitexa\Update\Discovery\DataPatchDiscovery;
 use Semitexa\Update\Domain\Contract\OrmMigrationGatewayInterface;
 use Semitexa\Update\Domain\Model\SchemaSyncResult;
 use Semitexa\Update\Domain\Model\SchemaSyncStatus;
+use Semitexa\Update\Exception\UpdateException;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
@@ -143,6 +144,44 @@ final class UpdateApplyJsonTest extends TestCase
     {
         self::assertSame('pending', UpdateMachineReport::apply([], true, pendingPatches: 2)['outcome']);
         self::assertSame('nothing_to_do', UpdateMachineReport::apply([], true)['outcome']);
+    }
+
+    /** The child can stop before any stage of its own: the parent's still answer for what ran. */
+    #[Test]
+    public function a_continuation_that_cannot_plan_keeps_the_parents_stages_in_its_failure(): void
+    {
+        $factory = new class extends UpdateRunnerFactory {
+            public function __construct()
+            {
+            }
+
+            public function orchestrator(string $connection = 'default', ?string $semitexaVersion = null): UpdateOrchestrator
+            {
+                throw new UpdateException('the journal could not be read');
+            }
+        };
+        $cmd = new UpdateCommand();
+        new \ReflectionProperty($cmd, 'runnerFactory')->setValue($cmd, $factory);
+        $cmd->setName('update');
+        $tester = new CommandTester($cmd);
+
+        putenv(UpdateContinuation::MARKER . '=1');
+        putenv(UpdateMachineReport::PARENT_STAGES_ENV . '=[{"name":"composer-update","outcome":"updater_changed"}]');
+        try {
+            $tester->execute(['--no-composer' => true, '--json' => true]);
+        } finally {
+            putenv(UpdateContinuation::MARKER);
+            putenv(UpdateMachineReport::PARENT_STAGES_ENV);
+        }
+
+        $envelope = json_decode(trim($tester->getDisplay()), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($envelope);
+        self::assertSame('failed', $envelope['outcome'] ?? null);
+        self::assertSame(1, $tester->getStatusCode());
+        self::assertSame(
+            ['error' => 'the journal could not be read', 'stages' => [['name' => 'composer-update', 'outcome' => 'updater_changed']]],
+            $envelope['data'] ?? null,
+        );
     }
 
     #[Test]

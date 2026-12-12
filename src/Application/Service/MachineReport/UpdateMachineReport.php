@@ -71,10 +71,15 @@ final class UpdateMachineReport
         return json_encode(self::envelope($command, $outcome, $data), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
-    /** A command that could not produce its answer. */
-    public static function failure(string $command, string $error): string
+    /**
+     * A command that could not produce its answer. $stages: what did run before
+     * it stopped (the parent run of an upgraded updater), left out when none.
+     *
+     * @param list<array<string, mixed>> $stages
+     */
+    public static function failure(string $command, string $error, array $stages = []): string
     {
-        return self::encode($command, 'failed', ['error' => $error]);
+        return self::encode($command, 'failed', $stages === [] ? ['error' => $error] : ['error' => $error, 'stages' => $stages]);
     }
 
     /** Set by the run that upgraded semitexa/update for the fresh process that finishes it: that run's stage recaps. */

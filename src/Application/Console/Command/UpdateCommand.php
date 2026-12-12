@@ -129,7 +129,7 @@ final class UpdateCommand extends BaseCommand
         try {
             $code = $this->update($input, new SymfonyStyle($input, new BufferedOutput()), $trace, json: true);
         } catch (\Throwable $e) {
-            $output->writeln(UpdateMachineReport::failure('update', $e->getMessage()), OutputInterface::OUTPUT_RAW);
+            $output->writeln(UpdateMachineReport::failure('update', $e->getMessage(), UpdateMachineReport::parentStages()), OutputInterface::OUTPUT_RAW);
             return UpdateMachineReport::exitCode('failed');
         }
         // The fresh process on the new code printed its own envelope.
@@ -141,7 +141,8 @@ final class UpdateCommand extends BaseCommand
             return UpdateMachineReport::exitCode('invalid');
         }
         if ($trace->stages === null) {
-            $output->writeln(UpdateMachineReport::failure('update', $trace->error ?? 'The update stopped before any stage ran.'), OutputInterface::OUTPUT_RAW);
+            // The parent run of an upgraded updater did run: its stages stay in the answer.
+            $output->writeln(UpdateMachineReport::failure('update', $trace->error ?? 'The update stopped before any stage ran.', UpdateMachineReport::parentStages()), OutputInterface::OUTPUT_RAW);
             return UpdateMachineReport::exitCode('failed');
         }
 
