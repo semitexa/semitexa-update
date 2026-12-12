@@ -36,8 +36,16 @@ final class UpdateApplyJsonTest extends TestCase
 {
     private string $projectRoot;
 
+    /** @var array<string, string|false> the continuation variables as the run had them */
+    private array $inherited = [];
+
     protected function setUp(): void
     {
+        // These tests set the continuation variables: start without them, put back what was there.
+        foreach ([UpdateContinuation::MARKER, UpdateMachineReport::PARENT_STAGES_ENV] as $name) {
+            $this->inherited[$name] = getenv($name);
+            putenv($name);
+        }
         $this->projectRoot = sys_get_temp_dir() . '/semitexa-update-json-' . bin2hex(random_bytes(8));
         mkdir($this->projectRoot, 0777, true);
         file_put_contents($this->projectRoot . '/.env', "APP_ENV=prod\nAPP_SECRET=fixture\n");
@@ -45,6 +53,9 @@ final class UpdateApplyJsonTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach ($this->inherited as $name => $value) {
+            putenv($value === false ? $name : $name . '=' . $value);
+        }
         exec('rm -rf ' . escapeshellarg($this->projectRoot));
     }
 
@@ -123,19 +134,17 @@ final class UpdateApplyJsonTest extends TestCase
         $parent = [['name' => 'composer-update', 'success' => true, 'outcome' => 'updater_changed', 'message' => 'm', 'bumped_packages' => 1]];
         putenv(UpdateContinuation::MARKER . '=1');
         putenv(UpdateMachineReport::PARENT_STAGES_ENV . '=' . json_encode($parent));
-        try {
-            $tester = $this->commandTester(schemaOperations: 0, missingSetting: false);
-            $tester->execute(['--no-composer' => true, '--json' => true]);
-        } finally {
-            putenv(UpdateContinuation::MARKER);
-            putenv(UpdateMachineReport::PARENT_STAGES_ENV);
-        }
+        $tester = $this->commandTester(schemaOperations: 0, missingSetting: false);
+        $tester->execute(['--no-composer' => true, '--json' => true]);
 
         $envelope = self::envelope($tester->getDisplay());
         self::assertSame('done', $envelope['outcome']);
         self::assertSame(0, $tester->getStatusCode());
-        self::assertSame('composer-update', $envelope['data']['stages'][0]['name'] ?? null);
-        self::assertContains('orm-sync', array_column($envelope['data']['stages'], 'name'));
+        // verify:accept-test-change the exact sequence replaces the first-name and contains checks, and holds both
+        self::assertSame(
+            ['composer-update', 'required-settings', 'pre-patches', 'orm-sync', 'apply-patches', 'post-patches', 'run-journal'],
+            array_column($envelope['data']['stages'], 'name'),
+        );
     }
 
     /** A dry run runs no data patch: the ones the plan holds are its pending work. */
@@ -167,12 +176,7 @@ final class UpdateApplyJsonTest extends TestCase
 
         putenv(UpdateContinuation::MARKER . '=1');
         putenv(UpdateMachineReport::PARENT_STAGES_ENV . '=[{"name":"composer-update","outcome":"updater_changed"}]');
-        try {
-            $tester->execute(['--no-composer' => true, '--json' => true]);
-        } finally {
-            putenv(UpdateContinuation::MARKER);
-            putenv(UpdateMachineReport::PARENT_STAGES_ENV);
-        }
+        $tester->execute(['--no-composer' => true, '--json' => true]);
 
         $envelope = json_decode(trim($tester->getDisplay()), true, flags: JSON_THROW_ON_ERROR);
         self::assertIsArray($envelope);
@@ -188,14 +192,9 @@ final class UpdateApplyJsonTest extends TestCase
     public function parent_stages_are_read_only_inside_a_continuation(): void
     {
         putenv(UpdateMachineReport::PARENT_STAGES_ENV . '=[{"name":"composer-update"}]');
-        try {
-            self::assertSame([], UpdateMachineReport::parentStages(), 'without the marker the variable is ignored');
-            putenv(UpdateContinuation::MARKER . '=1');
-            self::assertSame([['name' => 'composer-update']], UpdateMachineReport::parentStages());
-        } finally {
-            putenv(UpdateContinuation::MARKER);
-            putenv(UpdateMachineReport::PARENT_STAGES_ENV);
-        }
+        self::assertSame([], UpdateMachineReport::parentStages(), 'without the marker the variable is ignored');
+        putenv(UpdateContinuation::MARKER . '=1');
+        self::assertSame([['name' => 'composer-update']], UpdateMachineReport::parentStages());
     }
 
     #[Test]
