@@ -189,7 +189,7 @@ final class PrivateGitTagSourceUrlGuardTest extends TestCase
         yield 'scp-like userinfo quoted alone' => [
             'deploybot@git.invalid:semitexa/repo.git',
             ['deploybot@git.invalid: Permission denied (publickey).'],
-            '"***@git.invalid:semitexa/repo.git"',
+            '"***@git.invalid:***/repo.git"',
             ['deploybot', 'Permission'],
         ];
 

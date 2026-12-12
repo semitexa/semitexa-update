@@ -77,16 +77,31 @@ final class GitRepositoryUrl
                 . ($m[2] !== null ? '***@' : '')
                 . $m[3]
                 . ($m[4] ?? '')
-                . ($m[5] ?? '')
+                . self::lastSegment($m[5] ?? '')
                 . ($m[6] !== null ? '?***' : '')
                 . ($m[7] !== null ? '#***' : '');
         }
 
         if (preg_match('~^[^@]+@([A-Za-z0-9][A-Za-z0-9.-]*):(' . $path . '+)$~', $url, $m) === 1) {
-            return '***@' . $m[1] . ':' . $m[2];
+            return '***@' . $m[1] . ':' . ltrim(self::lastSegment('/' . $m[2]), '/');
         }
 
         return null;
+    }
+
+    /**
+     * Only the repository's own name is shown: a token can sit in an earlier
+     * segment of the path (`https://host/<token>/repo.git`), and status output
+     * and its JSON carry this text.
+     */
+    private static function lastSegment(string $path): string
+    {
+        $segments = array_values(array_filter(explode('/', $path), static fn (string $s): bool => $s !== ''));
+        if ($segments === []) {
+            return $path === '' ? '' : '/';
+        }
+
+        return (count($segments) > 1 ? '/***/' : '/') . $segments[count($segments) - 1];
     }
 
     /**

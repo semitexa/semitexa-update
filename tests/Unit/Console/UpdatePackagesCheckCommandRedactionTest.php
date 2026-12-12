@@ -73,6 +73,9 @@ final class UpdatePackagesCheckCommandRedactionTest extends TestCase
     {
         foreach (['text' => [], 'json' => ['--json' => true]] as $mode => $input) {
             yield 'reduced, ' . $mode => [self::REDUCIBLE, $input, 'git://***@git.invalid/semitexa-core.git?***#***'];
+            // Review of update#136: a token in an earlier path segment was shown.
+            yield 'path token, ' . $mode => ['https://git.invalid/glpat-t0k3n-in-path/semitexa-core.git', $input, 'https://git.invalid/***/semitexa-core.git'];
+            yield 'scp path token, ' . $mode => ['git@git.invalid:t0k3n-in-path/semitexa-core.git', $input, '***@git.invalid:***/semitexa-core.git'];
             yield 'not shown, ' . $mode => [self::UNSHOWABLE, $input, '***(notshown:ithasnoformfreeofcredentials)'];
         }
     }
