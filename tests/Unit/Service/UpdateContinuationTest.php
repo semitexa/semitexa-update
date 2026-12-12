@@ -51,6 +51,26 @@ final class UpdateContinuationTest extends TestCase
     }
 
     /** Inside a continuation the updater moving again must stop, not loop. */
+    /** The child gets what the caller adds to its environment: the parent run's recaps, under --json. */
+    public function testTheChildGetsTheEnvironmentTheCallerAdds(): void
+    {
+        $script = $this->dir . '/child-env.php';
+        $seen = $this->dir . '/seen-env.json';
+        file_put_contents($script, sprintf('<?php file_put_contents(%s, json_encode(getenv("SEMITEXA_TEST_ADDED")));', var_export($seen, true)));
+
+        $exit = (new UpdateContinuation([$script, 'update']))->run(['SEMITEXA_TEST_ADDED' => '[{"name":"composer-update"}]']);
+
+        self::assertSame(0, $exit);
+        self::assertSame('[{"name":"composer-update"}]', json_decode((string) file_get_contents($seen), true));
+    }
+
+    /** A child that could not be started is not a child that exited 1: the caller must still answer. */
+    public function testAChildThatCannotStartAnswersNull(): void
+    {
+        self::assertNull((new UpdateContinuation(['bin/semitexa', 'update'], $this->dir . '/no-such-php'))->run());
+        self::assertNull((new UpdateContinuation([]))->run());
+    }
+
     public function testIsNotPossibleInsideAContinuation(): void
     {
         putenv(UpdateContinuation::MARKER . '=1');

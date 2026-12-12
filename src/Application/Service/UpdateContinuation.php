@@ -40,16 +40,17 @@ final class UpdateContinuation
     /**
      * Run the same command again in a new process, sharing this terminal.
      *
-     * @return int the continuation's exit code; 1 when it could not be started
+     * @param array<string, string> $env added to this process's environment
+     * @return int|null the continuation's exit code; null when it could not be started
      */
-    public function run(): int
+    public function run(array $env = []): ?int
     {
         $commandLine = $this->commandLine();
-        if ($commandLine === null) {
-            return 1;
+        if ($commandLine === null || !is_executable($this->phpBinary)) {
+            return null;
         }
 
-        $env = getenv();
+        $env = [...getenv(), ...$env];
         $env[self::MARKER] = '1';
 
         $proc = @proc_open(
@@ -60,7 +61,7 @@ final class UpdateContinuation
             $env,
         );
         if (!is_resource($proc)) {
-            return 1;
+            return null;
         }
 
         return proc_close($proc);

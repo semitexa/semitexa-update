@@ -151,6 +151,7 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
                 executedOperations: 0,
                 skippedDestructive: $allowDestructive ? 0 : $destructive,
                 dryRun: true,
+                plannedOperations: $totalSafe + ($allowDestructive ? $destructive : 0),
                 summary: sprintf(
                     'Dry-run: would execute %d safe operation(s)%s. %s',
                     $totalSafe,

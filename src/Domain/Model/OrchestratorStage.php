@@ -90,6 +90,9 @@ final readonly class OrchestratorStage
         if ($this->syncResult !== null) {
             $summary['message'] = $this->syncResult->summary;
             $summary['executed_operations'] = $this->syncResult->executedOperations;
+            if ($this->syncResult->dryRun) {
+                $summary['planned_operations'] = $this->syncResult->plannedOperations;
+            }
             $summary['skipped_destructive'] = $this->syncResult->skippedDestructive;
             return $summary;
         }
