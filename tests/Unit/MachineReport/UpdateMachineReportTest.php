@@ -155,6 +155,8 @@ final class UpdateMachineReportTest extends TestCase
             '2026.12.12.1400',
             true,
             'a newer release set is published',
+            [],
+            ['packagist unreachable for semitexa/extra'],
         );
 
         $report = UpdateMachineReport::status(new Plan([], [], []), null, [], $policy, null, $offer);
@@ -162,6 +164,7 @@ final class UpdateMachineReportTest extends TestCase
             'version' => '2026.12.12.1400',
             'update_available' => true,
             'reason' => 'a newer release set is published',
+            'warnings' => ['packagist unreachable for semitexa/extra'],
             'packages' => [['package' => 'semitexa/core', 'installed_version' => '2026.12.11.2245', 'latest_version' => '2026.12.12.1400']],
         ], $report['data']['available']);
 

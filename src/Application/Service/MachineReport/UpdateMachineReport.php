@@ -164,6 +164,8 @@ final class UpdateMachineReport
                         'version' => $available->selectedVersion,
                         'update_available' => $available->updateAvailable,
                         'reason' => $available->reason,
+                        // A source that could not be asked: "no update" is then degraded, not current.
+                        'warnings' => $available->sourceWarnings,
                         'packages' => array_map(
                             static fn (PackageUpdate $u): array => ['package' => $u->packageName, 'installed_version' => $u->installedVersion, 'latest_version' => $u->latestVersion],
                             $available->packageUpdates,
