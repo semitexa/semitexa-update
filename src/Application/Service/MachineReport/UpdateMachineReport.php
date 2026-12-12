@@ -166,10 +166,14 @@ final class UpdateMachineReport
      * The data patches the journal holds as applied at or after $since.
      *
      * @return list<array{identity: string, phase: string, completed_at: ?string, reversible: ?bool}>
+     * @throws \InvalidArgumentException $since is not a time: no cutoff, so nothing can be told clean
      */
     public static function patchesAppliedSince(Plan $plan, string $since): array
     {
         $sinceTime = strtotime($since);
+        if ($sinceTime === false) {
+            throw new \InvalidArgumentException(sprintf('the deploy time "%s" is not a time', $since));
+        }
         $reversible = [];
         foreach ($plan->appliedByPhase as $patches) {
             foreach ($patches as $patch) {
@@ -179,7 +183,7 @@ final class UpdateMachineReport
         $patches = [];
         foreach ($plan->journalByIdentity as $identity => $entry) {
             $completed = $entry->completedAt === null ? false : strtotime($entry->completedAt);
-            if ($entry->status !== PatchStatus::Applied || $completed === false || $sinceTime === false || $completed < $sinceTime) {
+            if ($entry->status !== PatchStatus::Applied || $completed === false || $completed < $sinceTime) {
                 continue;
             }
             $patches[] = [

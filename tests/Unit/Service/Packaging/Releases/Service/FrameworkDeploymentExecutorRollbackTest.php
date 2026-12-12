@@ -526,7 +526,7 @@ final class FrameworkDeploymentExecutorRollbackTest extends TestCase
         // Since when and what: the report names the deploy it backed out.
         self::assertIsString($rollback['deployed_at'] ?? null);
         self::assertNotFalse(strtotime($rollback['deployed_at']));
-        self::assertIsArray($rollback['backed_out'] ?? null);
+        self::assertSame(['semitexa/core' => '2.0.0'], $rollback['backed_out'] ?? null);
         self::assertStringContainsString('1.0.0', (string) file_get_contents($this->projectRoot . '/composer.lock'));
         self::assertStringContainsString('>=1.0.0', (string) file_get_contents($this->projectRoot . '/composer.json'));
         self::assertTrue((bool) array_filter($ran, static fn (string $c): bool => str_contains($c, ' install ')), 'vendor/ reinstalled from the restored lock');

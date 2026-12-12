@@ -101,6 +101,14 @@ final class UpdateRollbackReportTest extends TestCase
         ], $since);
     }
 
+    /** A cutoff that is not a time would skip every entry and pass for a clean rollback. */
+    #[Test]
+    public function a_deploy_time_that_is_not_a_time_is_refused(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        UpdateMachineReport::patchesAppliedSince(new Plan([], [], []), 'not-a-timestamp');
+    }
+
     private static function patch(string $id, bool $reversible): DiscoveredPatch
     {
         return new DiscoveredPatch('blog:' . $id, $id, 'blog', self::class, UpdatePhase::Apply, [], [], [], null, null, $id, $reversible, '', null);

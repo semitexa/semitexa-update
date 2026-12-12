@@ -106,6 +106,8 @@ final class UpdatePackagesRollbackCommand extends BaseCommand
         }
         try {
             return UpdateMachineReport::patchesAppliedSince($this->runnerFactory->create()->plan(), $deployedAt);
+        } catch (\InvalidArgumentException $e) {
+            return $e->getMessage() . ', so the patches applied since it cannot be told.';
         } catch (\Throwable $e) {
             return 'the patch journal could not be read: ' . $e->getMessage();
         }
