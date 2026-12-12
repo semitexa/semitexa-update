@@ -290,6 +290,7 @@ final class FrameworkDeploymentExecutor
 
                 return $this->finalize($projectRoot, $result, 'nothing');
             }
+            $result += ComposerStateSnapshot::keptRecord($projectRoot); // read before the rollback drops it
             [$result['rollback'], $result['restart_required']] = $this->rollback($projectRoot, $snapshot, $restartCommand);
             if (str_starts_with((string) $result['rollback'], 'FAILED')) {
                 $result['reason'] = (string) $result['rollback'];
