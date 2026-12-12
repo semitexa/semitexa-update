@@ -14,6 +14,8 @@ use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\RunOutcome;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Domain\Model\DeploymentConfig;
+use Semitexa\Update\Domain\Model\DeploymentPlan;
+use Semitexa\Update\Domain\Model\PackageUpdate;
 use Semitexa\Update\Domain\Model\JournalEntry;
 use Semitexa\Update\Domain\Model\Plan;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
@@ -109,6 +111,7 @@ final class UpdateMachineReportTest extends TestCase
                 'failed' => [],
                 'last_applied' => ['identity' => 'blog:done', 'completed_at' => '2026-12-10 08:00:00', 'duration_ms' => 12],
             ],
+            'available' => null,
             'last_run' => ['id' => 'run-1', 'kind' => 'update', 'actor' => 'cli', 'outcome' => 'success', 'failed_stage' => null, 'started_at' => '2026-12-10 07:59:00'],
         ]], $report);
         $json = json_encode($report, JSON_THROW_ON_ERROR);
@@ -138,6 +141,33 @@ final class UpdateMachineReportTest extends TestCase
         self::assertNull($data['patches']['last_applied']);
         self::assertSame(['error' => 'run journal unavailable: no table'], $report['data']['last_run']);
         self::assertNull($report['data']['updater_version']);
+    }
+
+    #[Test]
+    public function the_status_names_the_newest_release_set_when_asked(): void
+    {
+        $policy = new DeploymentConfig(true, 'stable', 'packagist', null, null, null);
+        $offer = new DeploymentPlan(
+            $policy,
+            ['semitexa/core' => '2026.12.11.2245'],
+            [new PackageUpdate('semitexa/core', '2026.12.11.2245', '2026.12.12.1400', 'packagist')],
+            null,
+            '2026.12.12.1400',
+            true,
+            'a newer release set is published',
+        );
+
+        $report = UpdateMachineReport::status(new Plan([], [], []), null, [], $policy, null, $offer);
+        self::assertSame([
+            'version' => '2026.12.12.1400',
+            'update_available' => true,
+            'reason' => 'a newer release set is published',
+            'packages' => [['package' => 'semitexa/core', 'installed_version' => '2026.12.11.2245', 'latest_version' => '2026.12.12.1400']],
+        ], $report['data']['available']);
+
+        $unreachable = UpdateMachineReport::status(new Plan([], [], []), null, [], $policy, null, 'release source unavailable: timeout');
+        self::assertSame(['error' => 'release source unavailable: timeout'], $unreachable['data']['available']);
+        self::assertSame('ok', $unreachable['outcome'], 'an unreachable source does not fail the status');
     }
 
     #[Test]

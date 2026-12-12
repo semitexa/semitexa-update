@@ -13,7 +13,9 @@ use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Exception\UpdateException;
 use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
 use Semitexa\Update\Application\Service\Packaging\Releases\Support\ProjectDeploymentConfigLoader;
+use Semitexa\Update\Application\Service\Packaging\Releases\Service\FrameworkDeploymentPlanner;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
+use Semitexa\Update\Domain\Model\DeploymentPlan;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -30,6 +32,7 @@ final class UpdateStatusCommand extends BaseCommand
     {
         $this->addOption('connection', 'c', InputOption::VALUE_REQUIRED, 'Connection name for the journal', 'default');
         $this->addOption('json', null, InputOption::VALUE_NONE, 'Print the status as one JSON envelope (see UpdateMachineReport)');
+        $this->addOption('check-available', null, InputOption::VALUE_NONE, 'With --json: also ask the release source for the newest release set (reaches the network)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -41,7 +44,7 @@ final class UpdateStatusCommand extends BaseCommand
         // installed.json or a bad setting answers `failed`, never a stack trace.
         if ($input->getOption('json') === true) {
             try {
-                return $this->answerJson($output, $connection);
+                return $this->answerJson($output, $connection, $input->getOption('check-available') === true);
             } catch (\Throwable $e) {
                 $output->writeln(UpdateMachineReport::failure('update:status', $e->getMessage()), OutputInterface::OUTPUT_RAW);
                 return Command::FAILURE;
@@ -106,7 +109,7 @@ final class UpdateStatusCommand extends BaseCommand
      * One-look context above the patch table: installed release set, updater
      * version, and the last recorded update run.
      */
-    private function answerJson(OutputInterface $output, string $connection): int
+    private function answerJson(OutputInterface $output, string $connection, bool $checkAvailable): int
     {
         $plan = $this->runnerFactory->create($connection)->plan();
         try {
@@ -121,10 +124,21 @@ final class UpdateStatusCommand extends BaseCommand
             (new InstalledSemitexaPackageReader())->read($this->getProjectRoot()),
             (new ProjectDeploymentConfigLoader())->load(),
             $lastRun,
+            $checkAvailable ? $this->available() : null,
         );
         $output->writeln(UpdateMachineReport::encode('update:status', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
 
         return $report['outcome'] === 'ok' ? Command::SUCCESS : Command::FAILURE;
+    }
+
+    /** What the release source offers, or why it could not be asked: the status still answers. */
+    private function available(): DeploymentPlan|string
+    {
+        try {
+            return (new FrameworkDeploymentPlanner())->plan($this->getProjectRoot());
+        } catch (\Throwable $e) {
+            return 'release source unavailable: ' . $e->getMessage();
+        }
     }
 
     private function renderOverview(SymfonyStyle $io, string $connection): void

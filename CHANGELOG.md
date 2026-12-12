@@ -10,6 +10,7 @@ surface — keep entries short and operator-facing.
 
 ### Added
 - **`update:status --json` and `update:plan --json`** print one envelope on one line: `schema_version`, `command`, `outcome` and `data`. A script, a CI job or an agent can read the installed release set, the update policy (automatic or manual, and the channel), the patches per phase, failed patches, the last applied patch and the last run without parsing tables. `update:plan` answers `nothing_to_do` or `pending` and lists each pending patch with its phase and whether it can be reversed. A field is renamed or removed only with a new `schema_version`; a test holds both shapes.
+- **`update:status --json --check-available`** also asks the release source and reports `available`: the newest release set, whether an update is available, why, and each package's installed and latest version. Without the flag `available` is `null` (status stays offline); an unreachable source reports `{"error": ...}` and does not fail the status.
 
 ## 2026.12.08.0801 — 2026-12-08
 
