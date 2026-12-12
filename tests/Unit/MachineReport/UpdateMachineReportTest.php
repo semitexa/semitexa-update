@@ -146,14 +146,17 @@ final class UpdateMachineReportTest extends TestCase
         $report = UpdateMachineReport::status(
             new Plan([], [], []),
             null,
-            ['semitexa/core' => '2026.12.11.2245', 'semitexa/extra' => '1.10.0-beta'],
+            ['semitexa/core' => '2026.12.11.2245', 'semitexa/extra' => '1.10.0-beta', 'semitexa/semver' => '2026.12.10', 'semitexa/odd' => '2026.12.09.foo', 'semitexa/rc' => '2026.12.08.0900-rc1'],
             new DeploymentConfig(false, 'stable', 'packagist', null, null, null),
             null,
         );
 
-        self::assertSame(['dates' => ['2026.12.11'], 'packages' => [
+        self::assertSame(['dates' => ['2026.12.08', '2026.12.11'], 'packages' => [
             ['package' => 'semitexa/core', 'version' => '2026.12.11.2245'],
             ['package' => 'semitexa/extra', 'version' => '1.10.0-beta'],
+            ['package' => 'semitexa/odd', 'version' => '2026.12.09.foo'],
+            ['package' => 'semitexa/rc', 'version' => '2026.12.08.0900-rc1'],
+            ['package' => 'semitexa/semver', 'version' => '2026.12.10'],
         ]], $report['data']['release_set']);
     }
 

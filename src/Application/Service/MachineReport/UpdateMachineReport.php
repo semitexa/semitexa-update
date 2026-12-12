@@ -117,7 +117,8 @@ final class UpdateMachineReport
         // A release date only from a date version (2026.12.11.2245); a semantic version names none.
         $dates = [];
         foreach ($installed as $version) {
-            if (preg_match('/^(\d{4}\.\d{2}\.\d{2})(?:\.|$)/', $version, $m) === 1) {
+            // The shape SemitexaReleaseVersion accepts: date, a four-digit time, an optional suffix.
+            if (preg_match('/^(\d{4}\.\d{2}\.\d{2})\.\d{4}(?:-(?:alpha|beta|rc\d+|p\d+))?$/i', trim($version), $m) === 1) {
                 $dates[$m[1]] = true;
             }
         }

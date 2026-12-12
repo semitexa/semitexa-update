@@ -36,31 +36,33 @@ final class UpdatePlanCommand extends BaseCommand
         $io = new SymfonyStyle($input, $output);
         $connection = (string) ($input->getOption('connection') ?: 'default');
 
-        try {
-            $plan = $this->runnerFactory->create($connection)->plan();
-        } catch (UpdateException $e) {
-            if ($input->getOption('json') === true) {
+        // One envelope whatever goes wrong: a refused connection, an unreadable
+        // installed.json or a bad setting answers `failed`, never a stack trace.
+        if ($input->getOption('json') === true) {
+            try {
+                return $this->answerJson($output, $connection);
+            } catch (\Throwable $e) {
                 $output->writeln(UpdateMachineReport::failure('update:plan', $e->getMessage()), OutputInterface::OUTPUT_RAW);
                 return Command::FAILURE;
             }
-            $io->error($e->getMessage());
-            return Command::FAILURE;
-        } catch (\Throwable $e) {
-            // A refused database connection is not an UpdateException; a JSON caller still gets its envelope.
-            if ($input->getOption('json') !== true) {
-                throw $e;
-            }
-            $output->writeln(UpdateMachineReport::failure('update:plan', $e->getMessage()), OutputInterface::OUTPUT_RAW);
-            return Command::FAILURE;
         }
 
-        if ($input->getOption('json') === true) {
-            $report = UpdateMachineReport::plan($plan);
-            $output->writeln(UpdateMachineReport::encode('update:plan', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
-            return Command::SUCCESS;
+        try {
+            $plan = $this->runnerFactory->create($connection)->plan();
+        } catch (UpdateException $e) {
+            $io->error($e->getMessage());
+            return Command::FAILURE;
         }
 
         $this->render($io, $plan);
+
+        return Command::SUCCESS;
+    }
+
+    private function answerJson(OutputInterface $output, string $connection): int
+    {
+        $report = UpdateMachineReport::plan($this->runnerFactory->create($connection)->plan());
+        $output->writeln(UpdateMachineReport::encode('update:plan', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
 
         return Command::SUCCESS;
     }
