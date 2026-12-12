@@ -131,6 +131,27 @@ final class ComposerStateSnapshot
      * newer one's rejection, so the next tick deployed the broken release
      * again.
      */
+    /**
+     * When the kept deploy ran and the release set it installed, as recorded
+     * beside its files (null and [] when nothing says). Read before a
+     * rollback, which drops them.
+     *
+     * @return array{deployed_at: ?string, backed_out: array<string, string>}
+     */
+    public static function keptRecord(string $projectRoot): array
+    {
+        $meta = json_decode((string) @file_get_contents($projectRoot . '/' . self::KEPT_DIR . '/kept.json'), true);
+        $meta = is_array($meta) ? $meta : [];
+        $installed = [];
+        foreach (is_array($meta['installed'] ?? null) ? $meta['installed'] : [] as $package => $version) {
+            if (is_string($package) && is_string($version)) {
+                $installed[$package] = $version;
+            }
+        }
+
+        return ['deployed_at' => is_string($meta['kept_at'] ?? null) ? $meta['kept_at'] : null, 'backed_out' => $installed];
+    }
+
     public static function rejectKept(string $projectRoot): bool
     {
         $dir = $projectRoot . '/' . self::KEPT_DIR;

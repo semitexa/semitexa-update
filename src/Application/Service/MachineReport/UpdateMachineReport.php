@@ -46,6 +46,8 @@ final class UpdateMachineReport
         'failed' => 1,
         'invalid' => 2,
         'nothing_to_do' => 3,
+        'rolled_back' => 4,
+        'rolled_back_with_residue' => 5,
     ];
 
     public static function exitCode(string $outcome): int
@@ -127,6 +129,70 @@ final class UpdateMachineReport
             'outcome' => $outcome,
             'data' => ['dry_run' => $dryRun, 'failed_stage' => $failedStage, 'stages' => $summaries],
         ];
+    }
+
+    /**
+     * update:packages:rollback. Outcome `rolled_back`, or
+     * `rolled_back_with_residue` when data patches ran after the deploy that
+     * was backed out (a rollback puts composer's state back, never a patch's
+     * data), `nothing_to_do` or `failed`. `data` is the rollback's own result
+     * (status, reason, restart_required first, as the host wrapper reads it)
+     * plus `not_undone`.
+     *
+     * @param array<string, mixed> $result FrameworkDeploymentExecutor::rollbackLastDeploy()
+     * @param list<array{identity: string, phase: string, completed_at: ?string, reversible: ?bool}>|string|null $notUndone the patches applied since the deploy; a string when the journal could not be read; null when nothing was rolled back
+     * @return array{outcome: string, data: array<string, mixed>}
+     */
+    public static function rollback(array $result, array|string|null $notUndone): array
+    {
+        $status = $result['status'] ?? 'failed';
+        $outcome = match (true) {
+            $status === 'nothing' => 'nothing_to_do',
+            $status !== 'rolled_back' => 'failed',
+            // A journal that could not be read cannot vouch for a clean rollback.
+            is_string($notUndone) || $notUndone !== [] => 'rolled_back_with_residue',
+            default => 'rolled_back',
+        };
+        $result['not_undone'] = match (true) {
+            $notUndone === null => null,
+            is_string($notUndone) => ['error' => $notUndone],
+            default => ['data_patches' => $notUndone],
+        };
+
+        return ['outcome' => $outcome, 'data' => $result];
+    }
+
+    /**
+     * The data patches the journal holds as applied at or after $since.
+     *
+     * @return list<array{identity: string, phase: string, completed_at: ?string, reversible: ?bool}>
+     */
+    public static function patchesAppliedSince(Plan $plan, string $since): array
+    {
+        $sinceTime = strtotime($since);
+        $reversible = [];
+        foreach ($plan->appliedByPhase as $patches) {
+            foreach ($patches as $patch) {
+                $reversible[$patch->identity] = $patch->reversible;
+            }
+        }
+        $patches = [];
+        foreach ($plan->journalByIdentity as $identity => $entry) {
+            $completed = $entry->completedAt === null ? false : strtotime($entry->completedAt);
+            if ($entry->status !== PatchStatus::Applied || $completed === false || $sinceTime === false || $completed < $sinceTime) {
+                continue;
+            }
+            $patches[] = [
+                'identity' => (string) $identity,
+                'phase' => $entry->phase->value,
+                'completed_at' => $entry->completedAt,
+                // null: the patch is no longer in the code, so nothing says whether it could be reversed.
+                'reversible' => $reversible[$identity] ?? null,
+            ];
+        }
+        usort($patches, static fn (array $a, array $b): int => strcmp((string) $a['completed_at'], (string) $b['completed_at']));
+
+        return $patches;
     }
 
     private static function changes(OrchestratorStage $stage): bool

@@ -523,6 +523,10 @@ final class FrameworkDeploymentExecutorRollbackTest extends TestCase
 
         self::assertSame('rolled_back', $rollback['status'], (string) $rollback['reason']);
         self::assertTrue($rollback['restart_required'], 'nothing restarts here: the wrapper owes the restart');
+        // Since when and what: the report names the deploy it backed out.
+        self::assertIsString($rollback['deployed_at'] ?? null);
+        self::assertNotFalse(strtotime($rollback['deployed_at']));
+        self::assertIsArray($rollback['backed_out'] ?? null);
         self::assertStringContainsString('1.0.0', (string) file_get_contents($this->projectRoot . '/composer.lock'));
         self::assertStringContainsString('>=1.0.0', (string) file_get_contents($this->projectRoot . '/composer.json'));
         self::assertTrue((bool) array_filter($ran, static fn (string $c): bool => str_contains($c, ' install ')), 'vendor/ reinstalled from the restored lock');

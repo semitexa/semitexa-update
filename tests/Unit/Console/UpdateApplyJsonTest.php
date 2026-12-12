@@ -225,7 +225,7 @@ final class UpdateApplyJsonTest extends TestCase
     public function every_outcome_has_its_exit_code_and_only_done_and_pending_share_one(): void
     {
         $codes = UpdateMachineReport::EXIT_CODES;
-        self::assertSame(['done', 'pending', 'failed', 'invalid', 'nothing_to_do'], array_keys($codes));
+        self::assertSame(['done', 'pending', 'failed', 'invalid', 'nothing_to_do', 'rolled_back', 'rolled_back_with_residue'], array_keys($codes));
         unset($codes['pending']);
         self::assertSame(array_values($codes), array_values(array_unique($codes)));
     }
