@@ -72,7 +72,12 @@ final class UpdatePackagesCheckCommandRedactionTest extends TestCase
     public static function cases(): iterable
     {
         foreach (['text' => [], 'json' => ['--json' => true]] as $mode => $input) {
-            yield 'reduced, ' . $mode => [self::REDUCIBLE, $input, 'git://***@git.invalid/semitexa-core.git?***#***'];
+            yield 'reduced, ' . $mode => [self::REDUCIBLE, $input, 'git://***@git.invalid/***?***#***'];
+            // Review of update#136: a token in an earlier path segment was shown.
+            // git:// is refused before git runs, so these stay off the network;
+            // accepted forms (https, scp) are covered by GitRepositoryUrlReducedTest.
+            yield 'path token, ' . $mode => ['git://git.invalid/glpat-t0k3n-in-path/semitexa-core.git', $input, 'git://git.invalid/***'];
+            yield 'last segment token, ' . $mode => ['git://git.invalid/glpat-t0k3n', $input, 'git://git.invalid/***'];
             yield 'not shown, ' . $mode => [self::UNSHOWABLE, $input, '***(notshown:ithasnoformfreeofcredentials)'];
         }
     }

@@ -8,6 +8,8 @@ use Semitexa\Update\Discovery\DiscoveredPatch;
 use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Domain\Model\DeploymentConfig;
+use Semitexa\Update\Domain\Model\DeploymentPlan;
+use Semitexa\Update\Domain\Model\PackageUpdate;
 use Semitexa\Update\Domain\Model\Plan;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
 
@@ -85,6 +87,7 @@ final class UpdateMachineReport
      *
      * @param array<string, string> $installed package => version of the vendor-installed semitexa/* packages
      * @param UpdateRunRecord|string|null $lastRun the newest run, null for none, or why the run journal could not be read
+     * @param DeploymentPlan|string|null $available what the release source offers; null when not asked (it reaches the network), or why it could not be asked
      * @return array{outcome: string, data: array<string, mixed>}
      */
     public static function status(
@@ -93,6 +96,7 @@ final class UpdateMachineReport
         array $installed,
         DeploymentConfig $policy,
         UpdateRunRecord|string|null $lastRun,
+        DeploymentPlan|string|null $available = null,
     ): array {
         $phases = [];
         foreach (UpdatePhase::order() as $phase) {
@@ -153,6 +157,21 @@ final class UpdateMachineReport
                         'duration_ms' => $lastApplied->durationMs,
                     ],
                 ],
+                'available' => match (true) {
+                    $available === null => null,
+                    is_string($available) => ['error' => $available],
+                    default => [
+                        'version' => $available->selectedVersion,
+                        'update_available' => $available->updateAvailable,
+                        'reason' => $available->reason,
+                        // A source that could not be asked: "no update" is then degraded, not current.
+                        'warnings' => $available->sourceWarnings,
+                        'packages' => array_map(
+                            static fn (PackageUpdate $u): array => ['package' => $u->packageName, 'installed_version' => $u->installedVersion, 'latest_version' => $u->latestVersion],
+                            $available->packageUpdates,
+                        ),
+                    ],
+                },
                 'last_run' => match (true) {
                     $lastRun === null => null,
                     is_string($lastRun) => ['error' => $lastRun],

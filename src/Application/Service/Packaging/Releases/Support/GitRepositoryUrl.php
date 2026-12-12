@@ -77,16 +77,27 @@ final class GitRepositoryUrl
                 . ($m[2] !== null ? '***@' : '')
                 . $m[3]
                 . ($m[4] ?? '')
-                . ($m[5] ?? '')
+                . self::maskedPath($m[5] ?? '')
                 . ($m[6] !== null ? '?***' : '')
                 . ($m[7] !== null ? '#***' : '');
         }
 
         if (preg_match('~^[^@]+@([A-Za-z0-9][A-Za-z0-9.-]*):(' . $path . '+)$~', $url, $m) === 1) {
-            return '***@' . $m[1] . ':' . $m[2];
+            return '***@' . $m[1] . ':***';
         }
 
         return null;
+    }
+
+    /**
+     * The path is never shown: a token can be any of its segments
+     * (`https://host/<token>/repo.git`, `https://host/<token>`), and status
+     * output and its JSON carry this text. Scheme and host still say which
+     * source it is.
+     */
+    private static function maskedPath(string $path): string
+    {
+        return trim($path, '/') === '' ? $path : '/***';
     }
 
     /**
