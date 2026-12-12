@@ -145,7 +145,7 @@ final class UpdateCommand extends BaseCommand
             return UpdateMachineReport::exitCode('failed');
         }
 
-        $report = UpdateMachineReport::apply($trace->stages, $trace->dryRun);
+        $report = UpdateMachineReport::apply($trace->stages, $trace->dryRun, $trace->pendingPatches, UpdateMachineReport::parentStages());
         $outcome = $report['outcome'];
         $data = $report['data'];
         // Every stage can pass and the run still stop short: the updater moved and could not continue.
@@ -205,6 +205,7 @@ final class UpdateCommand extends BaseCommand
             }
             $trace->stages = $stages;
             $trace->dryRun = true;
+            $trace->pendingPatches = $planReport->patchPlan->pendingCount();
             $this->renderStages($io, $stages);
             $io->note('Dry-run: no patches and no DDL were executed.');
 
@@ -263,9 +264,17 @@ final class UpdateCommand extends BaseCommand
                 return Command::FAILURE;
             }
             $io->note('semitexa/update was upgraded. Continuing in a fresh process, on the new code.');
+            // Under --json the fresh process prints the one envelope, this run's stages first.
+            $recaps = $json ? [UpdateMachineReport::PARENT_STAGES_ENV => json_encode(array_map(static fn (OrchestratorStage $s): array => $s->summarize(), $stages), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)] : [];
+            $code = $continuation->run($recaps);
+            if ($code === null) {
+                $io->warning($trace->error = 'semitexa/update was upgraded, and a fresh process to run the remaining stages could not be started. '
+                    . 'Rerun `bin/semitexa update` to finish.');
+                return Command::FAILURE;
+            }
             $trace->continued = true;
 
-            return $continuation->run();
+            return $code;
         }
 
         // Under --no-composer the run says what it did and nothing more. Its

@@ -16,6 +16,7 @@ use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
 use Semitexa\Update\Application\Service\RequiredSettings\DoctorProbe;
 use Semitexa\Update\Application\Service\RunJournalRepository;
 use Semitexa\Update\Application\Service\SchemaCompatibilityChecker;
+use Semitexa\Update\Application\Service\UpdateContinuation;
 use Semitexa\Update\Application\Service\UpdateOrchestrator;
 use Semitexa\Update\Application\Service\UpdateRunner;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
@@ -58,7 +59,10 @@ final class UpdateApplyJsonTest extends TestCase
         self::assertSame(['dry_run', 'failed_stage', 'stages'], array_keys($envelope['data']));
         self::assertFalse($envelope['data']['dry_run']);
         self::assertNull($envelope['data']['failed_stage']);
-        self::assertContains('orm-sync', array_column($envelope['data']['stages'], 'name'));
+        self::assertSame(
+            ['required-settings', 'pre-patches', 'orm-sync', 'apply-patches', 'post-patches', 'run-journal'],
+            array_column($envelope['data']['stages'], 'name'),
+        );
     }
 
     #[Test]
@@ -95,6 +99,64 @@ final class UpdateApplyJsonTest extends TestCase
         self::assertSame('pending', $envelope['outcome']);
         self::assertTrue($envelope['data']['dry_run']);
         self::assertSame(0, $tester->getStatusCode());
+    }
+
+    #[Test]
+    public function an_empty_dry_run_answers_nothing_to_do(): void
+    {
+        $tester = $this->commandTester(schemaOperations: 0, missingSetting: false);
+        $tester->execute(['--no-composer' => true, '--dry-run' => true, '--json' => true]);
+
+        self::assertSame('nothing_to_do', self::envelope($tester->getDisplay())['outcome']);
+        self::assertSame(3, $tester->getStatusCode());
+    }
+
+    /**
+     * The fresh process that finishes a run which upgraded semitexa/update
+     * prints the one envelope: the parent's stages first, and that upgrade
+     * makes the run `done` even when nothing was left to change.
+     */
+    #[Test]
+    public function the_run_that_finishes_an_updater_upgrade_answers_for_both_processes(): void
+    {
+        $parent = [['name' => 'composer-update', 'success' => true, 'outcome' => 'updater_changed', 'message' => 'm', 'bumped_packages' => 1]];
+        putenv(UpdateContinuation::MARKER . '=1');
+        putenv(UpdateMachineReport::PARENT_STAGES_ENV . '=' . json_encode($parent));
+        try {
+            $tester = $this->commandTester(schemaOperations: 0, missingSetting: false);
+            $tester->execute(['--no-composer' => true, '--json' => true]);
+        } finally {
+            putenv(UpdateContinuation::MARKER);
+            putenv(UpdateMachineReport::PARENT_STAGES_ENV);
+        }
+
+        $envelope = self::envelope($tester->getDisplay());
+        self::assertSame('done', $envelope['outcome']);
+        self::assertSame(0, $tester->getStatusCode());
+        self::assertSame('composer-update', $envelope['data']['stages'][0]['name'] ?? null);
+        self::assertContains('orm-sync', array_column($envelope['data']['stages'], 'name'));
+    }
+
+    /** A dry run runs no data patch: the ones the plan holds are its pending work. */
+    #[Test]
+    public function a_dry_run_counts_the_patches_it_did_not_run(): void
+    {
+        self::assertSame('pending', UpdateMachineReport::apply([], true, pendingPatches: 2)['outcome']);
+        self::assertSame('nothing_to_do', UpdateMachineReport::apply([], true)['outcome']);
+    }
+
+    #[Test]
+    public function parent_stages_are_read_only_inside_a_continuation(): void
+    {
+        putenv(UpdateMachineReport::PARENT_STAGES_ENV . '=[{"name":"composer-update"}]');
+        try {
+            self::assertSame([], UpdateMachineReport::parentStages(), 'without the marker the variable is ignored');
+            putenv(UpdateContinuation::MARKER . '=1');
+            self::assertSame([['name' => 'composer-update']], UpdateMachineReport::parentStages());
+        } finally {
+            putenv(UpdateContinuation::MARKER);
+            putenv(UpdateMachineReport::PARENT_STAGES_ENV);
+        }
     }
 
     #[Test]
@@ -146,6 +208,14 @@ final class UpdateApplyJsonTest extends TestCase
 
     private function commandTester(int $schemaOperations, bool $missingSetting): CommandTester
     {
+        // No data patch: the workspace's own (skipped at run time for want of their
+        // tables) would count as pending under a dry run.
+        $noPatches = new class extends ClassDiscovery {
+            public function findClassesWithAttribute(string $attributeClass): array
+            {
+                return [];
+            }
+        };
         $db = new SqliteAdapter('sqlite::memory:');
 
         $gateway = new class($schemaOperations) implements OrmMigrationGatewayInterface {
@@ -158,9 +228,12 @@ final class UpdateApplyJsonTest extends TestCase
                 return new SchemaSyncStatus($this->operations === 0, $this->operations, 0, 'test stub');
             }
 
+            /** As the real gateway: a dry run executes nothing and says what it would. */
             public function synchronize(string $connection, bool $allowDestructive = false, bool $dryRun = false): SchemaSyncResult
             {
-                return new SchemaSyncResult($this->operations, 0, $dryRun, 'test stub');
+                return $dryRun
+                    ? new SchemaSyncResult(0, 0, true, 'test stub', plannedOperations: $this->operations)
+                    : new SchemaSyncResult($this->operations, 0, false, 'test stub');
             }
         };
 
@@ -179,7 +252,7 @@ final class UpdateApplyJsonTest extends TestCase
 
         $orchestrator = new UpdateOrchestrator(
             runner: new UpdateRunner(
-                discovery: new DataPatchDiscovery(new ClassDiscovery()),
+                discovery: new DataPatchDiscovery($noPatches),
                 dagBuilder: new DagBuilder(),
                 journal: new JournalRepository($db),
                 adapter: $db,

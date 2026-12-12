@@ -18,6 +18,8 @@ final class ApplyTrace
     public ?array $stages = null;
     public ?string $error = null;
     public bool $dryRun = false;
+    /** Under a dry run: the data patches the plan holds, which a dry run does not run. */
+    public int $pendingPatches = 0;
     /** The updater moved and a fresh process, on the new code, finished the run and printed its own answer. */
     public bool $continued = false;
 }

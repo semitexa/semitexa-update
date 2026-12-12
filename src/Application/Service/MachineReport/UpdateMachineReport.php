@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Semitexa\Update\Application\Service\MachineReport;
 
 use Semitexa\Update\Discovery\DiscoveredPatch;
+use Semitexa\Update\Application\Service\UpdateContinuation;
 use Semitexa\Update\Domain\Enum\ComposerUpdateOutcome;
+use Semitexa\Update\Domain\Enum\ScaffoldSyncOutcome;
 use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Domain\Model\DeploymentConfig;
@@ -75,33 +77,38 @@ final class UpdateMachineReport
         return self::encode($command, 'failed', ['error' => $error]);
     }
 
+    /** Set by the run that upgraded semitexa/update for the fresh process that finishes it: that run's stage recaps. */
+    public const PARENT_STAGES_ENV = 'SEMITEXA_UPDATE_PARENT_STAGES';
+
     /**
      * update (apply). Outcome `failed` when a stage failed, `nothing_to_do`
-     * when every stage succeeded and none changed anything (composer clean
-     * or skipped, no scaffold file, schema operation or data patch applied),
-     * otherwise `done`. A dry run answers `pending` instead of `done`.
+     * when every stage succeeded and none changed or, under a dry run, would
+     * change anything, otherwise `done` (`pending` under a dry run).
+     *
+     * A change is read from each stage's result, not its recap: composer not
+     * clean or skipped, a scaffold file applied or that would be, a schema
+     * operation executed or planned, a data patch applied. A dry run runs no
+     * patch, so its pending patches are counted by the caller.
+     *
+     * $parentStages are the recaps of the run that upgraded semitexa/update
+     * and handed over to this process: they open `data.stages`, and that
+     * upgrade is a change, so the whole run is never `nothing_to_do`.
      *
      * @param list<OrchestratorStage> $stages
+     * @param list<array<string, mixed>> $parentStages
      * @return array{outcome: string, data: array<string, mixed>}
      */
-    public static function apply(array $stages, bool $dryRun): array
+    public static function apply(array $stages, bool $dryRun, int $pendingPatches = 0, array $parentStages = []): array
     {
-        $summaries = [];
+        $summaries = $parentStages;
         $failedStage = null;
-        $changed = false;
+        $changed = $parentStages !== [] || ($dryRun && $pendingPatches > 0);
         foreach ($stages as $stage) {
-            $summary = $stage->summarize();
-            $summaries[] = $summary;
+            $summaries[] = $stage->summarize();
             if ($failedStage === null && !$stage->isSuccess()) {
                 $failedStage = $stage->name;
             }
-            if ($stage->composerResult !== null) {
-                $changed = $changed || !in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::Clean, ComposerUpdateOutcome::Skipped], true);
-            }
-            $changed = $changed
-                || ($summary['applied_files'] ?? 0) > 0
-                || ($summary['executed_operations'] ?? 0) > 0
-                || ($summary['applied_patches'] ?? 0) > 0;
+            $changed = $changed || self::changes($stage);
         }
 
         $outcome = match (true) {
@@ -115,6 +122,53 @@ final class UpdateMachineReport
             'outcome' => $outcome,
             'data' => ['dry_run' => $dryRun, 'failed_stage' => $failedStage, 'stages' => $summaries],
         ];
+    }
+
+    private static function changes(OrchestratorStage $stage): bool
+    {
+        if ($stage->composerResult !== null) {
+            return !in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::Clean, ComposerUpdateOutcome::Skipped], true);
+        }
+        if ($stage->scaffoldReport !== null) {
+            foreach ($stage->scaffoldReport->results as $result) {
+                if (in_array($result->outcome, [ScaffoldSyncOutcome::Applied, ScaffoldSyncOutcome::WouldApply], true)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if ($stage->syncResult !== null) {
+            return $stage->syncResult->executedOperations > 0 || $stage->syncResult->plannedOperations > 0;
+        }
+
+        return $stage->report !== null && $stage->report->applied !== [];
+    }
+
+    /**
+     * The parent run's stage recaps, inside the fresh process it handed over to; [] anywhere else.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function parentStages(): array
+    {
+        $raw = getenv(self::PARENT_STAGES_ENV);
+        if (getenv(UpdateContinuation::MARKER) !== '1' || !is_string($raw) || $raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded) || !array_is_list($decoded)) {
+            return [];
+        }
+
+        $stages = [];
+        foreach ($decoded as $stage) {
+            if (is_array($stage)) {
+                /** @var array<string, mixed> $stage recaps are written by summarize() */
+                $stages[] = $stage;
+            }
+        }
+
+        return $stages;
     }
 
     /**
