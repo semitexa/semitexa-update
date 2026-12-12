@@ -10,9 +10,6 @@ use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Update\Discovery\DiscoveredPatch;
 use Semitexa\Update\Domain\Enum\ComposerUpdateOutcome;
 use Semitexa\Update\Domain\Enum\PackageDriftStatus;
-use Semitexa\Update\Domain\Enum\ScaffoldSyncAction;
-use Semitexa\Update\Domain\Enum\ScaffoldSyncOutcome;
-use Semitexa\Update\Domain\Enum\ScaffoldSyncStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Application\Service\RequiredSettings\RequiredSettingsStageRenderer;
 use Semitexa\Update\Domain\Model\Composer\ComposerUpdatePlan;
@@ -20,18 +17,20 @@ use Semitexa\Update\Domain\Model\Composer\ComposerUpdateResult;
 use Semitexa\Update\Domain\Model\Composer\NewSkeletonPackage;
 use Semitexa\Update\Domain\Model\Advisory\UpdateAdvisory;
 use Semitexa\Update\Domain\Model\PackageDrift\PackageDriftReport;
-use Semitexa\Update\Domain\Model\Scaffold\ScaffoldSyncPlan;
-use Semitexa\Update\Domain\Model\Scaffold\ScaffoldSyncReport;
 use Semitexa\Update\Exception\UpdateException;
 use Semitexa\Update\Domain\Model\OrchestratorPlanReport;
 use Semitexa\Update\Domain\Model\OrchestratorStage;
 use Semitexa\Update\Application\Service\Composer\InstalledReleaseSetReporter;
 use Semitexa\Update\Application\Service\Composer\SkeletonRequireDiff;
+use Semitexa\Update\Application\Service\MachineReport\ApplyTrace;
+use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
+use Semitexa\Update\Application\Service\Scaffold\ScaffoldStageRenderer;
 use Semitexa\Update\Application\Service\UpdateContinuation;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -93,6 +92,13 @@ final class UpdateCommand extends BaseCommand
                 . 'for some exact-pinned semitexa/* packages. Without this flag, an unresolved package '
                 . 'is a blocking failure — scaffold-sync and DB-affecting stages will not run. The '
                 . 'phase output is labelled DEGRADED when this flag takes effect.',
+            )
+            ->addOption(
+                'json',
+                null,
+                InputOption::VALUE_NONE,
+                'Print one JSON envelope instead of the report (see UpdateMachineReport); the exit code '
+                . 'tells done (0), failed (1), invalid options (2) and nothing to do (3) apart.',
             );
     }
 
@@ -114,7 +120,48 @@ final class UpdateCommand extends BaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $io = new SymfonyStyle($input, $output);
+        if ($input->getOption('json') !== true) {
+            return $this->update($input, new SymfonyStyle($input, $output), new ApplyTrace(), json: false);
+        }
+
+        // The report goes into a buffer nobody reads: stdout holds the envelope alone.
+        $trace = new ApplyTrace();
+        try {
+            $code = $this->update($input, new SymfonyStyle($input, new BufferedOutput()), $trace, json: true);
+        } catch (\Throwable $e) {
+            $output->writeln(UpdateMachineReport::failure('update', $e->getMessage()), OutputInterface::OUTPUT_RAW);
+            return UpdateMachineReport::exitCode('failed');
+        }
+        // The fresh process on the new code printed its own envelope.
+        if ($trace->continued) {
+            return $code;
+        }
+        if ($code === Command::INVALID) {
+            $output->writeln(UpdateMachineReport::encode('update', 'invalid', ['error' => (string) $trace->error]), OutputInterface::OUTPUT_RAW);
+            return UpdateMachineReport::exitCode('invalid');
+        }
+        if ($trace->stages === null) {
+            $output->writeln(UpdateMachineReport::failure('update', $trace->error ?? 'The update stopped before any stage ran.'), OutputInterface::OUTPUT_RAW);
+            return UpdateMachineReport::exitCode('failed');
+        }
+
+        $report = UpdateMachineReport::apply($trace->stages, $trace->dryRun);
+        $outcome = $report['outcome'];
+        $data = $report['data'];
+        // Every stage can pass and the run still stop short: the updater moved and could not continue.
+        if ($code !== Command::SUCCESS) {
+            $outcome = 'failed';
+        }
+        if ($trace->error !== null) {
+            $data['error'] = $trace->error;
+        }
+        $output->writeln(UpdateMachineReport::encode('update', $outcome, $data), OutputInterface::OUTPUT_RAW);
+
+        return UpdateMachineReport::exitCode($outcome);
+    }
+
+    private function update(InputInterface $input, SymfonyStyle $io, ApplyTrace $trace, bool $json): int
+    {
         $connection = (string) ($input->getOption('connection') ?: 'default');
         $dryRun = (bool) $input->getOption('dry-run');
         $allowDestructive = (bool) $input->getOption('allow-destructive');
@@ -124,7 +171,8 @@ final class UpdateCommand extends BaseCommand
         $allowPartialComposer = (bool) $input->getOption('allow-partial-composer-update');
         $skipScaffold = (bool) $input->getOption('no-scaffold');
         if ($skipComposer && $composerOnly) {
-            $io->error('--no-composer and --composer-only exclude each other: one skips composer, the other runs nothing but composer.');
+            $trace->error = '--no-composer and --composer-only exclude each other: one skips composer, the other runs nothing but composer.';
+            $io->error($trace->error);
             return Command::INVALID;
         }
 
@@ -132,6 +180,7 @@ final class UpdateCommand extends BaseCommand
             $orchestrator = $this->runnerFactory->orchestrator($connection);
             $planReport = $orchestrator->plan($writeCandidates, $skipScaffold, $skipComposer);
         } catch (UpdateException $e) {
+            $trace->error = $e->getMessage();
             $io->error($e->getMessage());
             return Command::FAILURE;
         }
@@ -150,9 +199,12 @@ final class UpdateCommand extends BaseCommand
                     allowPartialComposer: $allowPartialComposer,
                 );
             } catch (UpdateException $e) {
+                $trace->error = $e->getMessage();
                 $io->error($e->getMessage());
                 return Command::FAILURE;
             }
+            $trace->stages = $stages;
+            $trace->dryRun = true;
             $this->renderStages($io, $stages);
             $io->note('Dry-run: no patches and no DDL were executed.');
 
@@ -165,7 +217,7 @@ final class UpdateCommand extends BaseCommand
                     return Command::FAILURE;
                 }
             }
-            if (!$skipComposer) {
+            if (!$skipComposer && !$json) {
                 $this->renderSkeletonRequireDiff($io);
             }
             return Command::SUCCESS;
@@ -182,10 +234,12 @@ final class UpdateCommand extends BaseCommand
                 allowPartialComposer: $allowPartialComposer,
             );
         } catch (UpdateException $e) {
+            $trace->error = $e->getMessage();
             $io->error($e->getMessage());
             return Command::FAILURE;
         }
 
+        $trace->stages = $stages;
         $this->renderStages($io, $stages);
         InstalledReleaseSetReporter::record($io, $this->getProjectRoot(), quiet: $skipComposer);
 
@@ -203,11 +257,13 @@ final class UpdateCommand extends BaseCommand
         if (!$composerOnly && $this->updaterChanged($stages)) {
             $continuation = new UpdateContinuation();
             if (!$continuation->isPossible()) {
-                $io->warning('semitexa/update was upgraded, and the remaining stages have not run yet. '
-                    . 'Rerun `bin/semitexa update` to finish.');
+                $trace->error = 'semitexa/update was upgraded, and the remaining stages have not run yet. '
+                    . 'Rerun `bin/semitexa update` to finish.';
+                $io->warning($trace->error);
                 return Command::FAILURE;
             }
             $io->note('semitexa/update was upgraded. Continuing in a fresh process, on the new code.');
+            $trace->continued = true;
 
             return $continuation->run();
         }
@@ -224,7 +280,9 @@ final class UpdateCommand extends BaseCommand
         }
 
         $io->success('Update completed.');
-        $this->renderSkeletonRequireDiff($io);
+        if (!$json) {
+            $this->renderSkeletonRequireDiff($io);
+        }
         return Command::SUCCESS;
     }
 
@@ -260,7 +318,7 @@ final class UpdateCommand extends BaseCommand
 
 
         if ($planReport->scaffoldPlan !== null) {
-            $this->renderScaffoldPlan($io, $planReport->scaffoldPlan);
+            ScaffoldStageRenderer::plan($io, $planReport->scaffoldPlan);
         }
 
         $io->section('ORM schema');
@@ -319,7 +377,7 @@ final class UpdateCommand extends BaseCommand
                 continue;
             }
             if ($stage->scaffoldReport !== null) {
-                $this->renderScaffoldStage($io, $stage->scaffoldReport);
+                ScaffoldStageRenderer::stage($io, $stage->scaffoldReport);
                 continue;
             }
             if ($stage->syncResult !== null) {
@@ -567,128 +625,5 @@ final class UpdateCommand extends BaseCommand
         }
 
         $io->writeln('  <comment>Composer is not invoked by `bin/semitexa update`; run the suggested commands yourself.</comment>');
-    }
-
-    private function renderScaffoldPlan(SymfonyStyle $io, ScaffoldSyncPlan $plan): void
-    {
-        $io->section('Scaffold sync');
-
-        if ($plan->hasIntegrityFailure()) {
-            $io->writeln('  <error>Scaffold integrity check failed:</error>');
-            foreach ($plan->integrityErrors as $error) {
-                $io->writeln('    · ' . $error);
-            }
-            $io->writeln('  <error>Scaffold sync will be skipped and the run will abort before any DB-affecting stage.</error>');
-            return;
-        }
-
-        $actionable = $plan->actionable();
-        if ($actionable === []) {
-            $io->writeln('  All scaffold-managed files are at the current version.');
-            return;
-        }
-
-        foreach ($actionable as $entry) {
-            $io->writeln(sprintf('  %s', $entry->path));
-            $io->writeln('    status: ' . $entry->status->value);
-            $io->writeln('    action: ' . $entry->action->value);
-            if ($entry->backupPath !== null) {
-                $io->writeln('    backup: ' . $entry->backupPath);
-            }
-            if ($entry->newFilePath !== null) {
-                $io->writeln('    .new:   ' . $entry->newFilePath);
-            }
-            $io->writeln('    reason: ' . $entry->reason);
-        }
-
-        $conflicts = $plan->conflicts();
-        if ($conflicts !== []) {
-            $io->writeln(sprintf(
-                '  <comment>%d locally modified file(s) will be left untouched; review the .new candidates listed above.</comment>',
-                count($conflicts),
-            ));
-        }
-    }
-
-    private function renderScaffoldStage(SymfonyStyle $io, ScaffoldSyncReport $report): void
-    {
-        if ($report->integrityErrors !== []) {
-            $io->writeln('  <error>Scaffold integrity check failed:</error>');
-            foreach ($report->integrityErrors as $error) {
-                $io->writeln('    · ' . $error);
-            }
-            return;
-        }
-
-        $applied = 0;
-        $would = 0;
-        $failed = 0;
-        $noop = 0;
-        $skipped = 0;
-        $manualReview = 0;
-        foreach ($report->results as $result) {
-            switch ($result->outcome) {
-                case ScaffoldSyncOutcome::Applied:      $applied++; break;
-                case ScaffoldSyncOutcome::WouldApply:   $would++; break;
-                case ScaffoldSyncOutcome::Failed:       $failed++; break;
-                case ScaffoldSyncOutcome::NoOp:         $noop++; break;
-                case ScaffoldSyncOutcome::Skipped:      $skipped++; break;
-                case ScaffoldSyncOutcome::ManualReview: $manualReview++; break;
-            }
-        }
-
-        if ($report->dryRun) {
-            $io->writeln(sprintf(
-                '  Dry-run: would apply %d action(s), %d already current, %d manual-review.',
-                $would,
-                $noop,
-                $manualReview,
-            ));
-        } else {
-            $io->writeln(sprintf(
-                '  applied: %d  ·  no-op: %d  ·  manual-review: %d  ·  failed: %d  ·  skipped: %d',
-                $applied,
-                $noop,
-                $manualReview,
-                $failed,
-                $skipped,
-            ));
-        }
-
-        foreach ($report->actionableResults() as $result) {
-            $io->writeln(sprintf(
-                '    [%s] %s  (%s → %s)',
-                $result->outcome->value,
-                $result->path,
-                $result->action->value,
-                $result->status->value,
-            ));
-            if ($result->backupPath !== null) {
-                $io->writeln('      backup: ' . $result->backupPath);
-            }
-            if ($result->newFilePath !== null) {
-                $io->writeln('      .new:   ' . $result->newFilePath);
-            }
-            if ($result->status === ScaffoldSyncStatus::Retired) {
-                // Removed, or kept and why: there is no newer version to offer.
-                $io->writeln('      <comment>' . $result->message . '</comment>');
-            } elseif ($result->outcome === ScaffoldSyncOutcome::ManualReview) {
-                $io->writeln('      <comment>Live file left untouched.</comment>');
-                $io->writeln(sprintf(
-                    '      <comment>Run `bin/semitexa update --write-scaffold-candidates` to generate %s.new.</comment>',
-                    $result->path,
-                ));
-            } elseif ($result->status === ScaffoldSyncStatus::LocallyModified
-                && $result->action === ScaffoldSyncAction::WriteNew
-            ) {
-                $io->writeln('      <comment>Live file untouched.</comment>');
-            }
-            if ($result->action === ScaffoldSyncAction::Replace
-                && $result->outcome === ScaffoldSyncOutcome::Applied
-                && $result->path === 'bin/semitexa'
-            ) {
-                $io->writeln('      <comment>bin/semitexa was replaced. Rerun `bin/semitexa update` if anything looks off.</comment>');
-            }
-        }
     }
 }

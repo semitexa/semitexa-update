@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Semitexa\Update\Application\Service\MachineReport;
 
 use Semitexa\Update\Discovery\DiscoveredPatch;
+use Semitexa\Update\Domain\Enum\ComposerUpdateOutcome;
 use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Domain\Model\DeploymentConfig;
 use Semitexa\Update\Domain\Model\DeploymentPlan;
+use Semitexa\Update\Domain\Model\OrchestratorStage;
 use Semitexa\Update\Domain\Model\PackageUpdate;
 use Semitexa\Update\Domain\Model\Plan;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
@@ -33,6 +35,23 @@ final class UpdateMachineReport
     public const SCHEMA_VERSION = 1;
 
     /**
+     * The exit code of `update --json`, one per outcome, so a caller can tell
+     * them apart without reading stdout. Text mode keeps 0 and 1.
+     */
+    public const EXIT_CODES = [
+        'done' => 0,
+        'pending' => 0,
+        'failed' => 1,
+        'invalid' => 2,
+        'nothing_to_do' => 3,
+    ];
+
+    public static function exitCode(string $outcome): int
+    {
+        return self::EXIT_CODES[$outcome] ?? 1;
+    }
+
+    /**
      * @param array<string, mixed> $data
      * @return array{schema_version: int, command: string, outcome: string, data: array<string, mixed>}
      */
@@ -54,6 +73,48 @@ final class UpdateMachineReport
     public static function failure(string $command, string $error): string
     {
         return self::encode($command, 'failed', ['error' => $error]);
+    }
+
+    /**
+     * update (apply). Outcome `failed` when a stage failed, `nothing_to_do`
+     * when every stage succeeded and none changed anything (composer clean
+     * or skipped, no scaffold file, schema operation or data patch applied),
+     * otherwise `done`. A dry run answers `pending` instead of `done`.
+     *
+     * @param list<OrchestratorStage> $stages
+     * @return array{outcome: string, data: array<string, mixed>}
+     */
+    public static function apply(array $stages, bool $dryRun): array
+    {
+        $summaries = [];
+        $failedStage = null;
+        $changed = false;
+        foreach ($stages as $stage) {
+            $summary = $stage->summarize();
+            $summaries[] = $summary;
+            if ($failedStage === null && !$stage->isSuccess()) {
+                $failedStage = $stage->name;
+            }
+            if ($stage->composerResult !== null) {
+                $changed = $changed || !in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::Clean, ComposerUpdateOutcome::Skipped], true);
+            }
+            $changed = $changed
+                || ($summary['applied_files'] ?? 0) > 0
+                || ($summary['executed_operations'] ?? 0) > 0
+                || ($summary['applied_patches'] ?? 0) > 0;
+        }
+
+        $outcome = match (true) {
+            $failedStage !== null => 'failed',
+            !$changed => 'nothing_to_do',
+            $dryRun => 'pending',
+            default => 'done',
+        };
+
+        return [
+            'outcome' => $outcome,
+            'data' => ['dry_run' => $dryRun, 'failed_stage' => $failedStage, 'stages' => $summaries],
+        ];
     }
 
     /**
