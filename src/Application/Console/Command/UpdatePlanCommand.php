@@ -11,6 +11,7 @@ use Semitexa\Update\Discovery\DiscoveredPatch;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Exception\UpdateException;
 use Semitexa\Update\Domain\Model\Plan;
+use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -27,6 +28,7 @@ final class UpdatePlanCommand extends BaseCommand
     protected function configure(): void
     {
         $this->addOption('connection', 'c', InputOption::VALUE_REQUIRED, 'Connection name for the journal', 'default');
+        $this->addOption('json', null, InputOption::VALUE_NONE, 'Print the plan as one JSON envelope (see UpdateMachineReport)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -37,8 +39,18 @@ final class UpdatePlanCommand extends BaseCommand
         try {
             $plan = $this->runnerFactory->create($connection)->plan();
         } catch (UpdateException $e) {
+            if ($input->getOption('json') === true) {
+                $output->writeln(UpdateMachineReport::failure('update:plan', $e->getMessage()), OutputInterface::OUTPUT_RAW);
+                return Command::FAILURE;
+            }
             $io->error($e->getMessage());
             return Command::FAILURE;
+        }
+
+        if ($input->getOption('json') === true) {
+            $report = UpdateMachineReport::plan($plan);
+            $output->writeln(UpdateMachineReport::encode('update:plan', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
+            return Command::SUCCESS;
         }
 
         $this->render($io, $plan);
