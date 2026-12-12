@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Semitexa\Update\Tests\Unit\Service\Scaffold;
 
+use Semitexa\Update\Application\Service\Scaffold\ScaffoldStageRenderer;
 use Semitexa\Installer\Application\Service\Scaffold as InstallerScaffold;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Semitexa\Update\Application\Console\Command\UpdateCommand;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldFileClassifier;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldManifestLoader;
 use Semitexa\Update\Application\Service\Scaffold\ScaffoldSyncEngine;
@@ -229,8 +229,7 @@ final class UpdateRemovesRetiredScaffoldFilesTest extends TestCase
         $this->writeProject('SECURITY.md', "# Our policy\n");
 
         $output = new BufferedOutput();
-        $render = new \ReflectionMethod(UpdateCommand::class, 'renderScaffoldStage');
-        $render->invoke(new UpdateCommand(), new SymfonyStyle(new ArrayInput([]), $output), $this->execute());
+        ScaffoldStageRenderer::stage(new SymfonyStyle(new ArrayInput([]), $output), $this->execute());
         $text = $output->fetch();
 
         self::assertStringContainsString('[applied] install.sh  (remove → retired)', $text);

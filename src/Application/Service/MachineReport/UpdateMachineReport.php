@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace Semitexa\Update\Application\Service\MachineReport;
 
 use Semitexa\Update\Discovery\DiscoveredPatch;
+use Semitexa\Update\Application\Service\UpdateContinuation;
+use Semitexa\Update\Domain\Enum\ComposerUpdateOutcome;
+use Semitexa\Update\Domain\Enum\ScaffoldSyncOutcome;
 use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
 use Semitexa\Update\Domain\Model\DeploymentConfig;
 use Semitexa\Update\Domain\Model\DeploymentPlan;
+use Semitexa\Update\Domain\Model\OrchestratorStage;
 use Semitexa\Update\Domain\Model\PackageUpdate;
 use Semitexa\Update\Domain\Model\Plan;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
@@ -33,6 +37,23 @@ final class UpdateMachineReport
     public const SCHEMA_VERSION = 1;
 
     /**
+     * The exit code of `update --json`, one per outcome, so a caller can tell
+     * them apart without reading stdout. Text mode keeps 0 and 1.
+     */
+    public const EXIT_CODES = [
+        'done' => 0,
+        'pending' => 0,
+        'failed' => 1,
+        'invalid' => 2,
+        'nothing_to_do' => 3,
+    ];
+
+    public static function exitCode(string $outcome): int
+    {
+        return self::EXIT_CODES[$outcome] ?? 1;
+    }
+
+    /**
      * @param array<string, mixed> $data
      * @return array{schema_version: int, command: string, outcome: string, data: array<string, mixed>}
      */
@@ -50,10 +71,109 @@ final class UpdateMachineReport
         return json_encode(self::envelope($command, $outcome, $data), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
-    /** A command that could not produce its answer. */
-    public static function failure(string $command, string $error): string
+    /**
+     * A command that could not produce its answer. $stages: what did run before
+     * it stopped (the parent run of an upgraded updater), left out when none.
+     *
+     * @param list<array<string, mixed>> $stages
+     */
+    public static function failure(string $command, string $error, array $stages = []): string
     {
-        return self::encode($command, 'failed', ['error' => $error]);
+        return self::encode($command, 'failed', $stages === [] ? ['error' => $error] : ['error' => $error, 'stages' => $stages]);
+    }
+
+    /** Set by the run that upgraded semitexa/update for the fresh process that finishes it: that run's stage recaps. */
+    public const PARENT_STAGES_ENV = 'SEMITEXA_UPDATE_PARENT_STAGES';
+
+    /**
+     * update (apply). Outcome `failed` when a stage failed, `nothing_to_do`
+     * when every stage succeeded and none changed or, under a dry run, would
+     * change anything, otherwise `done` (`pending` under a dry run).
+     *
+     * A change is read from each stage's result, not its recap: composer not
+     * clean or skipped, a scaffold file applied or that would be, a schema
+     * operation executed or planned, a data patch applied. A dry run runs no
+     * patch, so its pending patches are counted by the caller.
+     *
+     * $parentStages are the recaps of the run that upgraded semitexa/update
+     * and handed over to this process: they open `data.stages`, and that
+     * upgrade is a change, so the whole run is never `nothing_to_do`.
+     *
+     * @param list<OrchestratorStage> $stages
+     * @param list<array<string, mixed>> $parentStages
+     * @return array{outcome: string, data: array<string, mixed>}
+     */
+    public static function apply(array $stages, bool $dryRun, int $pendingPatches = 0, array $parentStages = []): array
+    {
+        $summaries = $parentStages;
+        $failedStage = null;
+        $changed = $parentStages !== [] || ($dryRun && $pendingPatches > 0);
+        foreach ($stages as $stage) {
+            $summaries[] = $stage->summarize();
+            if ($failedStage === null && !$stage->isSuccess()) {
+                $failedStage = $stage->name;
+            }
+            $changed = $changed || self::changes($stage);
+        }
+
+        $outcome = match (true) {
+            $failedStage !== null => 'failed',
+            !$changed => 'nothing_to_do',
+            $dryRun => 'pending',
+            default => 'done',
+        };
+
+        return [
+            'outcome' => $outcome,
+            'data' => ['dry_run' => $dryRun, 'failed_stage' => $failedStage, 'stages' => $summaries],
+        ];
+    }
+
+    private static function changes(OrchestratorStage $stage): bool
+    {
+        if ($stage->composerResult !== null) {
+            return !in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::Clean, ComposerUpdateOutcome::Skipped], true);
+        }
+        if ($stage->scaffoldReport !== null) {
+            foreach ($stage->scaffoldReport->results as $result) {
+                if (in_array($result->outcome, [ScaffoldSyncOutcome::Applied, ScaffoldSyncOutcome::WouldApply], true)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if ($stage->syncResult !== null) {
+            return $stage->syncResult->executedOperations > 0 || $stage->syncResult->plannedOperations > 0;
+        }
+
+        return $stage->report !== null && $stage->report->applied !== [];
+    }
+
+    /**
+     * The parent run's stage recaps, inside the fresh process it handed over to; [] anywhere else.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function parentStages(): array
+    {
+        $raw = getenv(self::PARENT_STAGES_ENV);
+        if (getenv(UpdateContinuation::MARKER) !== '1' || !is_string($raw) || $raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded) || !array_is_list($decoded)) {
+            return [];
+        }
+
+        $stages = [];
+        foreach ($decoded as $stage) {
+            if (is_array($stage)) {
+                /** @var array<string, mixed> $stage recaps are written by summarize() */
+                $stages[] = $stage;
+            }
+        }
+
+        return $stages;
     }
 
     /**
