@@ -72,10 +72,12 @@ final class UpdatePackagesCheckCommandRedactionTest extends TestCase
     public static function cases(): iterable
     {
         foreach (['text' => [], 'json' => ['--json' => true]] as $mode => $input) {
-            yield 'reduced, ' . $mode => [self::REDUCIBLE, $input, 'git://***@git.invalid/semitexa-core.git?***#***'];
+            yield 'reduced, ' . $mode => [self::REDUCIBLE, $input, 'git://***@git.invalid/***?***#***'];
             // Review of update#136: a token in an earlier path segment was shown.
-            yield 'path token, ' . $mode => ['https://git.invalid/glpat-t0k3n-in-path/semitexa-core.git', $input, 'https://git.invalid/***/semitexa-core.git'];
-            yield 'scp path token, ' . $mode => ['git@git.invalid:t0k3n-in-path/semitexa-core.git', $input, '***@git.invalid:***/semitexa-core.git'];
+            yield 'path token, ' . $mode => ['https://git.invalid/glpat-t0k3n-in-path/semitexa-core.git', $input, 'https://git.invalid/***'];
+            yield 'scp path token, ' . $mode => ['git@git.invalid:t0k3n-in-path/semitexa-core.git', $input, '***@git.invalid:***'];
+            yield 'last segment token, ' . $mode => ['https://git.invalid/glpat-t0k3n', $input, 'https://git.invalid/***'];
+            yield 'scp last segment token, ' . $mode => ['git@git.invalid:glpat-t0k3n', $input, '***@git.invalid:***'];
             yield 'not shown, ' . $mode => [self::UNSHOWABLE, $input, '***(notshown:ithasnoformfreeofcredentials)'];
         }
     }

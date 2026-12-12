@@ -96,17 +96,17 @@ final class PrivateGitTagSourceUrlGuardTest extends TestCase
         yield 'ssh userinfo, then a space' => ['ssh://deploybot:s3cr3t-pass@git.invalid/semitexa-core.git extra', self::NOT_SHOWN, $userinfo];
         yield 'scp-like userinfo, then a space' => ['deploybot:s3cr3t-pass@git.invalid:semitexa-core.git extra', self::NOT_SHOWN, $userinfo];
         yield 'userinfo with a slash' => ['https://deploybot:s3cr3t/pass@git.invalid/semitexa-core.git extra', self::NOT_SHOWN, $userinfo];
-        yield 'userinfo of a refused scheme' => ['git://deploybot:s3cr3t-pass@git.invalid:9418/semitexa-core.git', '"git://***@git.invalid:9418/semitexa-core.git"', $userinfo];
+        yield 'userinfo of a refused scheme' => ['git://deploybot:s3cr3t-pass@git.invalid:9418/semitexa-core.git', '"git://***@git.invalid:9418/***"', $userinfo];
         yield 'query token, then a space' => ['https://git.invalid/semitexa-core.git?private_token=s3cr3t-pass&ref=x extra', self::NOT_SHOWN, ['s3cr3t', 'pass']];
 
         $secret = ['SECRETVALUE', 'ECRETVALUE', 'token'];
         yield 'query value after a space' => ['https://git.invalid/repo?token= SECRETVALUE', self::NOT_SHOWN, $secret];
         yield 'query value after a tab' => ["https://git.invalid/repo?token=\tSECRETVALUE", self::NOT_SHOWN, $secret];
         yield 'query value after a newline' => ["https://git.invalid/repo?token=\nSECRETVALUE", self::NOT_SHOWN, $secret];
-        yield 'query value after a quote' => ["git://git.invalid/repo?token='SECRETVALUE", '"git://git.invalid/repo?***"', $secret];
-        yield 'query value after an encoded space' => ['git://git.invalid/repo?token=%20SECRETVALUE', '"git://git.invalid/repo?***"', $secret];
-        yield 'fragment' => ['git://git.invalid/repo.git#SECRETVALUE', '"git://git.invalid/repo.git#***"', $secret];
-        yield 'percent-encoded fragment' => ['git://git.invalid/repo.git#%53ECRETVALUE', '"git://git.invalid/repo.git#***"', $secret];
+        yield 'query value after a quote' => ["git://git.invalid/repo?token='SECRETVALUE", '"git://git.invalid/***?***"', $secret];
+        yield 'query value after an encoded space' => ['git://git.invalid/repo?token=%20SECRETVALUE', '"git://git.invalid/***?***"', $secret];
+        yield 'fragment' => ['git://git.invalid/repo.git#SECRETVALUE', '"git://git.invalid/***#***"', $secret];
+        yield 'percent-encoded fragment' => ['git://git.invalid/repo.git#%53ECRETVALUE', '"git://git.invalid/***#***"', $secret];
         yield 'percent-encoded query mark in the path' => ['git://git.invalid/repo%3Ftoken=SECRETVALUE', self::NOT_SHOWN, $secret];
         yield 'secret before an @ in the path' => ['git://git.invalid/SECRETVALUE@mirror.invalid/repo', self::NOT_SHOWN, $secret];
         yield 'option carrying a secret' => ['--password=SECRETVALUE', self::NOT_SHOWN, $secret];
@@ -155,14 +155,14 @@ final class PrivateGitTagSourceUrlGuardTest extends TestCase
                 "fatal: unable to access '" . $url . "/': Could not resolve host: git.invalid",
                 'remote: https://other:0ther-s3cret@mirror.invalid/x.git?access_token=m1rr0r denied',
             ],
-            '"https://***@git.invalid/semitexa-core.git?***"',
+            '"https://***@git.invalid/***?***"',
             ['deploybot', 's3cr3t', 't0k3n', '0ther', 'm1rr0r', 'private_token', 'access_token', 'mirror.invalid', 'resolve'],
         ];
 
         yield 'another URL with a quoted query, then more' => [
             'https://git.invalid/repo.git',
             ["remote: https://mirror.invalid/repo?token='SECRETVALUE' SECONDSECRET"],
-            '"https://git.invalid/repo.git"',
+            '"https://git.invalid/***"',
             ['SECRETVALUE', 'SECONDSECRET', 'mirror.invalid', 'token'],
         ];
 
@@ -176,20 +176,20 @@ final class PrivateGitTagSourceUrlGuardTest extends TestCase
         yield 'the password percent-decoded' => [
             'https://deploybot:S%45CRETVALUE@git.invalid/repo.git',
             ['fatal: Authentication failed, password SECRETVALUE was refused'],
-            '"https://***@git.invalid/repo.git"',
+            '"https://***@git.invalid/***"',
             ['SECRETVALUE', 'S%45CRETVALUE', 'deploybot', 'Authentication'],
         ];
 
         $url = "https://git.invalid/repo?token='SECRETVALUE";
-        yield 'query value after a quote' => [$url, ['fatal: repository ' . $url . ' not found'], '"https://git.invalid/repo?***"', ['SECRETVALUE', 'token']];
+        yield 'query value after a quote' => [$url, ['fatal: repository ' . $url . ' not found'], '"https://git.invalid/***?***"', ['SECRETVALUE', 'token']];
 
         $url = 'https://git.invalid/repo.git#SECRETVALUE';
-        yield 'fragment' => [$url, ["fatal: unable to access '" . $url . "'"], '"https://git.invalid/repo.git#***"', ['SECRETVALUE', 'fatal']];
+        yield 'fragment' => [$url, ["fatal: unable to access '" . $url . "'"], '"https://git.invalid/***#***"', ['SECRETVALUE', 'fatal']];
 
         yield 'scp-like userinfo quoted alone' => [
             'deploybot@git.invalid:semitexa/repo.git',
             ['deploybot@git.invalid: Permission denied (publickey).'],
-            '"***@git.invalid:***/repo.git"',
+            '"***@git.invalid:***"',
             ['deploybot', 'Permission'],
         ];
 
