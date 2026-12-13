@@ -7,6 +7,8 @@ namespace Semitexa\Update\Application\Console\Command;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
+use Semitexa\Orm\Exception\DatabaseException;
+use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
 use Semitexa\Update\Exception\UpdateException;
@@ -32,7 +34,7 @@ final class UpdateHistoryCommand extends BaseCommand
             ->addOption('connection', 'c', InputOption::VALUE_REQUIRED, 'Connection name for the journal', 'default')
             ->addOption('limit', 'l', InputOption::VALUE_REQUIRED, 'How many runs to show', '10')
             ->addOption('id', null, InputOption::VALUE_REQUIRED, 'Show one run in full detail')
-            ->addOption('json', null, InputOption::VALUE_NONE, 'Emit JSON instead of tables');
+            ->addOption('json', null, InputOption::VALUE_NONE, 'Print one JSON envelope (see UpdateMachineReport): data.runs, or data.run with --id; a run not found or an unreadable journal answers outcome failed, exit 1');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -41,29 +43,25 @@ final class UpdateHistoryCommand extends BaseCommand
         $connection = (string) ($input->getOption('connection') ?: 'default');
         $limit = max(1, (int) $input->getOption('limit'));
         $id = $input->getOption('id');
+        $json = $input->getOption('json') === true;
 
         try {
             $journal = $this->runnerFactory->runJournal($connection);
             if (is_string($id) && $id !== '') {
                 $record = $journal->find($id);
                 if ($record === null) {
-                    $io->error(sprintf('No run with id "%s" in the journal.', $id));
-                    return Command::FAILURE;
+                    return $this->fail($output, $io, $json, sprintf('No run with id "%s" in the journal.', $id));
                 }
-                return $this->renderDetail($input, $output, $io, $record);
+                return $json ? $this->printJson($output, UpdateMachineReport::history($record)) : $this->renderDetail($io, $record);
             }
             $records = $journal->findRecent($limit);
-        } catch (UpdateException $e) {
-            $io->error($e->getMessage());
-            return Command::FAILURE;
+        } catch (UpdateException|DatabaseException|\PDOException $e) {
+            // A journal that cannot be read answers in the envelope, never a stack trace.
+            return $this->fail($output, $io, $json, $e->getMessage());
         }
 
-        if ($input->getOption('json')) {
-            $output->writeln((string) json_encode(
-                array_map($this->recordToArray(...), $records),
-                JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
-            ), OutputInterface::OUTPUT_RAW);
-            return Command::SUCCESS;
+        if ($json) {
+            return $this->printJson($output, UpdateMachineReport::history($records));
         }
 
         $io->title('Semitexa Update History');
@@ -92,13 +90,27 @@ final class UpdateHistoryCommand extends BaseCommand
         return Command::SUCCESS;
     }
 
-    private function renderDetail(InputInterface $input, OutputInterface $output, SymfonyStyle $io, UpdateRunRecord $record): int
+    /** @param array{outcome: string, data: array<string, mixed>} $report */
+    private function printJson(OutputInterface $output, array $report): int
     {
-        if ($input->getOption('json')) {
-            $output->writeln((string) json_encode($this->recordToArray($record), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
-            return Command::SUCCESS;
+        $output->writeln(UpdateMachineReport::encode('update:history', $report['outcome'], $report['data']), OutputInterface::OUTPUT_RAW);
+
+        return Command::SUCCESS;
+    }
+
+    private function fail(OutputInterface $output, SymfonyStyle $io, bool $json, string $error): int
+    {
+        if ($json) {
+            $output->writeln(UpdateMachineReport::failure('update:history', $error), OutputInterface::OUTPUT_RAW);
+        } else {
+            $io->error($error);
         }
 
+        return Command::FAILURE;
+    }
+
+    private function renderDetail(SymfonyStyle $io, UpdateRunRecord $record): int
+    {
         $io->title('Update Run ' . $record->id);
         $io->definitionList(
             ['Kind' => $record->kind],
@@ -141,27 +153,5 @@ final class UpdateHistoryCommand extends BaseCommand
         }
 
         return Command::SUCCESS;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function recordToArray(UpdateRunRecord $record): array
-    {
-        return [
-            'id'              => $record->id,
-            'kind'            => $record->kind,
-            'actor'           => $record->actor,
-            'updater_version' => $record->updaterVersion,
-            'outcome'         => $record->outcome->value,
-            'failed_stage'    => $record->failedStage,
-            'stages'          => $record->stages,
-            'package_deltas'  => $record->packageDeltas,
-            'patches_applied' => $record->patchesApplied,
-            'error'           => $record->error,
-            'started_at'      => $record->startedAt,
-            'completed_at'    => $record->completedAt,
-            'duration_ms'     => $record->durationMs,
-        ];
     }
 }

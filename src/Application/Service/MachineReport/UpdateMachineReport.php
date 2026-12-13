@@ -377,4 +377,41 @@ final class UpdateMachineReport
             ],
         ];
     }
+
+    /**
+     * update:history. Outcome `ok`; `data.runs` holds the newest runs first,
+     * or `data.run` the one run asked for by id.
+     *
+     * @param list<UpdateRunRecord>|UpdateRunRecord $runs
+     * @return array{outcome: string, data: array<string, mixed>}
+     */
+    public static function history(array|UpdateRunRecord $runs): array
+    {
+        return [
+            'outcome' => 'ok',
+            'data' => $runs instanceof UpdateRunRecord
+                ? ['run' => self::runRecord($runs)]
+                : ['runs' => array_map(self::runRecord(...), $runs)],
+        ];
+    }
+
+    /** @return array<string, mixed> one journal run, every field */
+    public static function runRecord(UpdateRunRecord $record): array
+    {
+        return [
+            'id'              => $record->id,
+            'kind'            => $record->kind,
+            'actor'           => $record->actor,
+            'updater_version' => $record->updaterVersion,
+            'outcome'         => $record->outcome->value,
+            'failed_stage'    => $record->failedStage,
+            'stages'          => $record->stages,
+            'package_deltas'  => $record->packageDeltas,
+            'patches_applied' => $record->patchesApplied,
+            'error'           => $record->error,
+            'started_at'      => $record->startedAt,
+            'completed_at'    => $record->completedAt,
+            'duration_ms'     => $record->durationMs,
+        ];
+    }
 }
