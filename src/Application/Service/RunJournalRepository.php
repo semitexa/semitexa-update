@@ -6,11 +6,9 @@ namespace Semitexa\Update\Application\Service;
 
 use Semitexa\Orm\Attribute\SelfManagedTable;
 use Semitexa\Orm\Adapter\DatabaseAdapterInterface;
-use Semitexa\Orm\Adapter\MysqlAdapter;
-use Semitexa\Orm\Adapter\SqliteAdapter;
+use Semitexa\Orm\Adapter\DialectResolver;
 use Semitexa\Update\Domain\Enum\RunOutcome;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
-use Semitexa\Update\Exception\UpdateException;
 
 /**
  * Journal of whole update runs — one row per invocation of the update sweep
@@ -58,25 +56,18 @@ final class RunJournalRepository
      */
     private function tableExists(): bool
     {
-        if ($this->db instanceof SqliteAdapter) {
+        if ($this->isSqlite()) {
             $rows = $this->db->query(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '" . self::TABLE . "'"
             )->fetchAll();
             return $rows !== [];
         }
 
-        if ($this->db instanceof MysqlAdapter) {
-            $rows = $this->db->query(
-                'SELECT 1 FROM information_schema.TABLES'
-                . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . self::TABLE . "'"
-            )->fetchAll();
-            return $rows !== [];
-        }
-
-        throw new UpdateException(sprintf(
-            'Unsupported database adapter: %s. Supports MySQL and SQLite.',
-            $this->db::class,
-        ));
+        $rows = $this->db->query(
+            'SELECT 1 FROM information_schema.TABLES'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . self::TABLE . "'"
+        )->fetchAll();
+        return $rows !== [];
     }
 
     /**
@@ -237,7 +228,7 @@ final class RunJournalRepository
 
     private function createTableSql(): string
     {
-        if ($this->db instanceof SqliteAdapter) {
+        if ($this->isSqlite()) {
             return 'CREATE TABLE IF NOT EXISTS ' . self::TABLE . ' ('
                 . ' id TEXT PRIMARY KEY,'
                 . ' kind TEXT NOT NULL,'
@@ -255,33 +246,36 @@ final class RunJournalRepository
                 . ')';
         }
 
-        if ($this->db instanceof MysqlAdapter) {
-            return 'CREATE TABLE IF NOT EXISTS ' . self::TABLE . ' ('
-                . ' id VARCHAR(36) NOT NULL PRIMARY KEY,'
-                . ' kind VARCHAR(16) NOT NULL,'
-                . ' actor VARCHAR(128) NULL,'
-                . ' updater_version VARCHAR(64) NULL,'
-                . ' outcome VARCHAR(16) NOT NULL,'
-                . ' failed_stage VARCHAR(64) NULL,'
-                . ' stages MEDIUMTEXT NULL,'
-                . ' package_deltas MEDIUMTEXT NULL,'
-                . ' patches_applied INT NOT NULL DEFAULT 0,'
-                . ' error TEXT NULL,'
-                . ' started_at VARCHAR(32) NOT NULL,'
-                . ' completed_at VARCHAR(32) NULL,'
-                . ' duration_ms INT NULL,'
-                . ' KEY idx_started_at (started_at)'
-                . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
-        }
-
-        throw new UpdateException(sprintf(
-            'Unsupported database adapter: %s. Supports MySQL and SQLite.',
-            $this->db::class,
-        ));
+        return 'CREATE TABLE IF NOT EXISTS ' . self::TABLE . ' ('
+            . ' id VARCHAR(36) NOT NULL PRIMARY KEY,'
+            . ' kind VARCHAR(16) NOT NULL,'
+            . ' actor VARCHAR(128) NULL,'
+            . ' updater_version VARCHAR(64) NULL,'
+            . ' outcome VARCHAR(16) NOT NULL,'
+            . ' failed_stage VARCHAR(64) NULL,'
+            . ' stages MEDIUMTEXT NULL,'
+            . ' package_deltas MEDIUMTEXT NULL,'
+            . ' patches_applied INT NOT NULL DEFAULT 0,'
+            . ' error TEXT NULL,'
+            . ' started_at VARCHAR(32) NOT NULL,'
+            . ' completed_at VARCHAR(32) NULL,'
+            . ' duration_ms INT NULL,'
+            . ' KEY idx_started_at (started_at)'
+            . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
     }
 
     private function now(): string
     {
         return (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
+    }
+
+    /**
+     * Asked of the dialect, not the adapter's class: a SQLite connection behind a
+     * LoggingAdapter or a transaction's held connection is no SqliteAdapter, and
+     * got "Unsupported database adapter".
+     */
+    private function isSqlite(): bool
+    {
+        return DialectResolver::for($this->db)->name() === 'sqlite';
     }
 }
