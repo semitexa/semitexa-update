@@ -7,6 +7,7 @@ namespace Semitexa\Update\Application\Console\Command;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
+use Semitexa\Orm\Exception\DatabaseException;
 use Semitexa\Update\Application\Service\MachineReport\UpdateMachineReport;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Semitexa\Update\Domain\Model\UpdateRunRecord;
@@ -54,7 +55,7 @@ final class UpdateHistoryCommand extends BaseCommand
                 return $json ? $this->printJson($output, UpdateMachineReport::history($record)) : $this->renderDetail($io, $record);
             }
             $records = $journal->findRecent($limit);
-        } catch (UpdateException|\PDOException $e) {
+        } catch (UpdateException|DatabaseException|\PDOException $e) {
             // A journal that cannot be read answers in the envelope, never a stack trace.
             return $this->fail($output, $io, $json, $e->getMessage());
         }

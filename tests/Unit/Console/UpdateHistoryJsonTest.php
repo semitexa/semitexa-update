@@ -7,6 +7,7 @@ namespace Semitexa\Update\Tests\Unit\Console;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Orm\Adapter\SqliteAdapter;
+use Semitexa\Orm\Exception\ConnectionLostException;
 use Semitexa\Update\Application\Console\Command\UpdateHistoryCommand;
 use Semitexa\Update\Application\Service\RunJournalRepository;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
@@ -70,22 +71,27 @@ final class UpdateHistoryJsonTest extends TestCase
         [$exit, $report] = $this->history(new \PDOException('SQLSTATE[HY000] [2002] Connection refused'), ['--json' => true]);
         self::assertSame(1, $exit);
         self::assertSame(['error' => 'SQLSTATE[HY000] [2002] Connection refused'], $report['data']);
+
+        // The ORM's classified failure (a connection lost twice) is a DatabaseException, not a PDOException.
+        [$exit, $report] = $this->history(new ConnectionLostException('MySQL server has gone away'), ['--json' => true]);
+        self::assertSame(1, $exit);
+        self::assertSame(['failed', ['error' => 'MySQL server has gone away']], [$report['outcome'], $report['data']]);
     }
 
     /**
      * @param array<string, mixed> $input
      * @return array{int, array{schema_version: int, command: string, outcome: string, data: array{runs?: list<array<string, mixed>>, run?: array<string, mixed>, error?: string}}}
      */
-    private function history(RunJournalRepository|\PDOException $journal, array $input): array
+    private function history(RunJournalRepository|\Throwable $journal, array $input): array
     {
         $factory = new class ($journal) extends UpdateRunnerFactory {
-            public function __construct(private readonly RunJournalRepository|\PDOException $journal)
+            public function __construct(private readonly RunJournalRepository|\Throwable $journal)
             {
             }
 
             public function runJournal(string $connection = 'default'): RunJournalRepository
             {
-                return $this->journal instanceof \PDOException ? throw $this->journal : $this->journal;
+                return $this->journal instanceof \Throwable ? throw $this->journal : $this->journal;
             }
         };
         $command = (new \ReflectionClass(UpdateHistoryCommand::class))->newInstanceWithoutConstructor();
