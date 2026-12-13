@@ -15,6 +15,9 @@ surface — keep entries short and operator-facing.
 - **`update:history --json`** prints the same envelope: `outcome` `ok`, `data.runs` (newest first) or, with `--id`, `data.run`, each run with every journal field. A run not found or a journal that cannot be read (a refused database included, which was a stack trace) answers `outcome: failed`, exit 1. It printed a bare JSON array, or a bare object for `--id`: a caller reads `data.runs` now.
 - **`update:packages:rollback --json`** prints the same envelope. `outcome` is `rolled_back`, `rolled_back_with_residue`, `nothing_to_do` or `failed`; `data` keeps the rollback's own fields (`status`, `reason`, `restart_required`, read by the host wrapper as before) and adds `deployed_at`, `backed_out` (the release set the deploy installed) and `not_undone`: the data patches applied since that deploy, each with its phase and whether it has a reverse. A rollback puts composer's state back, never a patch's data, so any such patch makes the run `rolled_back_with_residue`. Under `--json` the exit code is 4 rolled back, 5 rolled back with residue, 3 nothing to roll back, 1 failed; text mode lists the patches not undone and keeps 0 and 1.
 
+### Fixed
+- **The patch journal and the run journal work on SQLite behind a decorator.** They asked the adapter's class (`instanceof SqliteAdapter`). A SQLite connection behind query logging (`LoggingAdapter`) or a transaction's held connection is no `SqliteAdapter`, so both threw "Unsupported database adapter". They ask the adapter's dialect now (`DialectResolver::for()`), as the ORM does. An adapter that names no dialect is treated as MySQL, the ORM's default, instead of throwing.
+
 ## 2026.12.08.0801 — 2026-12-08
 
 ### Fixed

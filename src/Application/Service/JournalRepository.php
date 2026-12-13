@@ -8,11 +8,9 @@ use Semitexa\Orm\Attribute\SelfManagedTable;
 use Semitexa\Update\Domain\Model\JournalEntry;
 
 use Semitexa\Orm\Adapter\DatabaseAdapterInterface;
-use Semitexa\Orm\Adapter\MysqlAdapter;
-use Semitexa\Orm\Adapter\SqliteAdapter;
+use Semitexa\Orm\Adapter\DialectResolver;
 use Semitexa\Update\Domain\Enum\PatchStatus;
 use Semitexa\Update\Domain\Enum\UpdatePhase;
-use Semitexa\Update\Exception\UpdateException;
 
 /**
  * Append-in-spirit journal backed by a single table. Rows are inserted in
@@ -59,25 +57,18 @@ final class JournalRepository
      */
     private function tableExists(): bool
     {
-        if ($this->db instanceof SqliteAdapter) {
+        if ($this->isSqlite()) {
             $rows = $this->db->query(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '" . self::TABLE . "'"
             )->fetchAll();
             return $rows !== [];
         }
 
-        if ($this->db instanceof MysqlAdapter) {
-            $rows = $this->db->query(
-                'SELECT 1 FROM information_schema.TABLES'
-                . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . self::TABLE . "'"
-            )->fetchAll();
-            return $rows !== [];
-        }
-
-        throw new UpdateException(sprintf(
-            'Unsupported database adapter: %s. Supports MySQL and SQLite.',
-            $this->db::class,
-        ));
+        $rows = $this->db->query(
+            'SELECT 1 FROM information_schema.TABLES'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . self::TABLE . "'"
+        )->fetchAll();
+        return $rows !== [];
     }
 
     /**
@@ -92,13 +83,11 @@ final class JournalRepository
      */
     private function reconcileLegacySchema(): void
     {
-        if ($this->db instanceof MysqlAdapter) {
+        if (!$this->isSqlite()) {
             $this->reconcileLegacySchemaMysql();
             return;
         }
-        if ($this->db instanceof SqliteAdapter) {
-            $this->reconcileLegacySchemaSqlite();
-        }
+        $this->reconcileLegacySchemaSqlite();
     }
 
     private function reconcileLegacySchemaMysql(): void
@@ -420,7 +409,7 @@ final class JournalRepository
 
     private function createTableSql(): string
     {
-        if ($this->db instanceof SqliteAdapter) {
+        if ($this->isSqlite()) {
             return 'CREATE TABLE IF NOT EXISTS ' . self::TABLE . ' ('
                 . ' id TEXT PRIMARY KEY,'
                 . ' module TEXT NOT NULL,'
@@ -439,29 +428,22 @@ final class JournalRepository
                 . ')';
         }
 
-        if ($this->db instanceof MysqlAdapter) {
-            return 'CREATE TABLE IF NOT EXISTS ' . self::TABLE . ' ('
-                . ' id VARCHAR(36) NOT NULL PRIMARY KEY,'
-                . ' module VARCHAR(255) NOT NULL,'
-                . ' patch_id VARCHAR(255) NOT NULL,'
-                . ' patch_fqcn VARCHAR(255) NULL,'
-                . ' phase VARCHAR(32) NOT NULL,'
-                . ' checksum VARCHAR(64) NOT NULL,'
-                . ' status VARCHAR(16) NOT NULL,'
-                . ' semitexa_version VARCHAR(64) NULL,'
-                . ' applied_db_state_hash VARCHAR(64) NULL,'
-                . ' started_at VARCHAR(32) NOT NULL,'
-                . ' completed_at VARCHAR(32) NULL,'
-                . ' duration_ms INT NULL,'
-                . ' error TEXT NULL,'
-                . ' UNIQUE KEY uniq_module_patch_id (module, patch_id)'
-                . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
-        }
-
-        throw new UpdateException(sprintf(
-            'Unsupported database adapter: %s. Supports MySQL and SQLite.',
-            $this->db::class,
-        ));
+        return 'CREATE TABLE IF NOT EXISTS ' . self::TABLE . ' ('
+            . ' id VARCHAR(36) NOT NULL PRIMARY KEY,'
+            . ' module VARCHAR(255) NOT NULL,'
+            . ' patch_id VARCHAR(255) NOT NULL,'
+            . ' patch_fqcn VARCHAR(255) NULL,'
+            . ' phase VARCHAR(32) NOT NULL,'
+            . ' checksum VARCHAR(64) NOT NULL,'
+            . ' status VARCHAR(16) NOT NULL,'
+            . ' semitexa_version VARCHAR(64) NULL,'
+            . ' applied_db_state_hash VARCHAR(64) NULL,'
+            . ' started_at VARCHAR(32) NOT NULL,'
+            . ' completed_at VARCHAR(32) NULL,'
+            . ' duration_ms INT NULL,'
+            . ' error TEXT NULL,'
+            . ' UNIQUE KEY uniq_module_patch_id (module, patch_id)'
+            . ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
     }
 
     private function newId(): string
@@ -472,5 +454,15 @@ final class JournalRepository
     private function now(): string
     {
         return (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.u\Z');
+    }
+
+    /**
+     * Asked of the dialect, not the adapter's class: a SQLite connection behind a
+     * LoggingAdapter or a transaction's held connection is no SqliteAdapter, and
+     * got "Unsupported database adapter".
+     */
+    private function isSqlite(): bool
+    {
+        return DialectResolver::for($this->db)->name() === 'sqlite';
     }
 }
