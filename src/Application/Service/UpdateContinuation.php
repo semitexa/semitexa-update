@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Semitexa\Update\Application\Service;
 
 /**
- * Carries an update on in a fresh PHP process after composer upgraded
- * semitexa/update itself.
+ * Carries an update on in a fresh PHP process after composer moved a
+ * semitexa/* package.
  *
- * The classes of the running process are the old updater's; running the next
+ * The classes of the running process are the old release's; running the next
  * stages with them would apply the old release's scaffold and patches to the
- * new release's code. The run used to stop there and ask the operator to type
+ * new release's code, and sync the schema against the old resource models
+ * (14.12: a new column of semitexa/mail was never added, since semitexa/update
+ * itself had not moved and the run went on in-process). The run used to stop there and ask the operator to type
  * the command again — every consumer update that moved the updater took two
  * runs, and the first one ended on "Update completed." with half the stages
  * never started. A new process loads the new code, so it continues by itself.

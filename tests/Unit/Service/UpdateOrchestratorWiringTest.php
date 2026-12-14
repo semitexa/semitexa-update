@@ -515,11 +515,31 @@ final class UpdateOrchestratorWiringTest extends TestCase
         );
     }
 
+    /** 14.12: semitexa/mail moved, semitexa/update did not, and orm-sync ran on the old resource models: mail's new column was never added. */
+    public function testAnyMovedPackageStopsBeforeTheStagesThatNeedItsCode(): void
+    {
+        $this->writeProjectFile('bin/semitexa', "#!/bin/sh\necho old\n");
+        $orchestrator = $this->orchestratorWithComposer(
+            available: true,
+            anchor: '2026.05.12.0744',
+            installedBefore: '2026.05.10.1449',
+            installedAfter: '2026.05.12.0744',
+            moving: 'semitexa/mail',
+        );
+
+        $stages = $orchestrator->run(dryRun: false);
+        $names = array_map(static fn (\Semitexa\Update\Domain\Model\OrchestratorStage $s) => $s->name, $stages);
+
+        self::assertSame(['composer-update'], $names, 'scaffold, orm-sync and patches run in the fresh process, on the new code');
+        self::assertSame(\Semitexa\Update\Domain\Enum\ComposerUpdateOutcome::Updated, $stages[0]->composerResult?->outcome);
+    }
+
     private function orchestratorWithComposer(
         bool $available,
         ?string $anchor,
         string $installedBefore,
         string $installedAfter,
+        string $moving = 'semitexa/update',
     ): UpdateOrchestrator {
         // Seed a composer.json + lock + installed.json so the runner can see versions.
         file_put_contents(
@@ -533,11 +553,12 @@ final class UpdateOrchestratorWiringTest extends TestCase
 
         // The executor simulates the version transition on the side: when called,
         // it rewrites installed.json's semitexa/update version to $installedAfter.
-        $executor = new class($available, $this->projectRoot, $installedAfter) implements \Semitexa\Update\Application\Service\Composer\ComposerExecutorInterface {
+        $executor = new class($available, $this->projectRoot, $installedAfter, $moving) implements \Semitexa\Update\Application\Service\Composer\ComposerExecutorInterface {
             public function __construct(
                 private readonly bool $available,
                 private readonly string $projectRoot,
                 private readonly string $installedAfter,
+                private readonly string $moving,
             ) {}
             public function isAvailable(): bool { return $this->available; }
             public function containerError(): string { return $this->available ? '' : 'fake: not in container'; }
@@ -545,7 +566,7 @@ final class UpdateOrchestratorWiringTest extends TestCase
             {
                 $data = json_decode((string) @file_get_contents($projectRoot . '/vendor/composer/installed.json'), true) ?? ['packages' => []];
                 foreach ($data['packages'] as &$p) {
-                    if (($p['name'] ?? null) === 'semitexa/update') {
+                    if (($p['name'] ?? null) === $this->moving) {
                         $p['version'] = $this->installedAfter;
                     }
                 }
@@ -559,7 +580,7 @@ final class UpdateOrchestratorWiringTest extends TestCase
         }
         file_put_contents(
             $this->projectRoot . '/vendor/composer/installed.json',
-            json_encode(['packages' => [['name' => 'semitexa/update', 'version' => $installedBefore]]]),
+            json_encode(['packages' => array_values(array_unique([['name' => 'semitexa/update', 'version' => $installedBefore], ['name' => $moving, 'version' => $installedBefore]], SORT_REGULAR))]),
         );
 
         $resolver = new class($anchor) implements \Semitexa\Update\Application\Service\Composer\UpstreamVersionResolverInterface {
