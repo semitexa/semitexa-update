@@ -178,7 +178,7 @@ final class UpdateOrchestrator
 
         if ($journal !== null && $runId !== null) {
             try {
-                $outcome = $this->finalizeRunRecord($journal, $runId, $stages);
+                $outcome = $this->finalizeRunRecord($journal, $runId, $stages, $composerOnly);
                 $journalNote = sprintf('Recorded run %s (outcome: %s).', $runId, $outcome->value);
             } catch (\Throwable $e) {
                 $journalNote = 'WARNING: run finished but could not be recorded in the run journal: ' . $e->getMessage();
@@ -195,7 +195,7 @@ final class UpdateOrchestrator
     /**
      * @param list<OrchestratorStage> $stages
      */
-    private function finalizeRunRecord(RunJournalRepository $journal, string $runId, array $stages): RunOutcome
+    private function finalizeRunRecord(RunJournalRepository $journal, string $runId, array $stages, bool $composerOnly = false): RunOutcome
     {
         $failedStage = null;
         $error = null;
@@ -211,7 +211,10 @@ final class UpdateOrchestrator
             }
             if ($stage->composerResult !== null) {
                 $packageDeltas = $stage->composerResult->bumpedPackages;
-                $updaterChanged = $stage->composerResult->outcome === ComposerUpdateOutcome::UpdaterChanged;
+                // Stopped right after composer for a fresh process: not --composer-only, which stops there by request.
+                $updaterChanged = !$composerOnly
+                    && in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::UpdaterChanged, ComposerUpdateOutcome::Updated], true)
+                    && $stage === end($stages);
             }
             if ($stage->report !== null) {
                 $patchesApplied += count($stage->report->applied);
@@ -233,7 +236,7 @@ final class UpdateOrchestrator
             default               => RunOutcome::Noop,
         };
         if ($outcome === RunOutcome::Aborted) {
-            $error = 'semitexa/update was upgraded mid-run; rerun `bin/semitexa update` to continue.';
+            $error = 'semitexa/* packages moved mid-run; the remaining stages run on the new code, in a fresh process (or rerun `bin/semitexa update`).';
         }
 
         $journal->finish(
@@ -297,7 +300,7 @@ final class UpdateOrchestrator
         }
 
         // Composer phase first: changes vendor/, which everything downstream
-        // depends on. If it fails or upgrades semitexa/update itself we stop.
+        // depends on. If it fails or moves any semitexa/* package we stop.
         // --composer-only also acts as an explicit "force composer to run"
         // override — the operator chose to spend a composer call here, so
         // the runner's "skip when no bumps + no drift" optimization yields
@@ -313,9 +316,14 @@ final class UpdateOrchestrator
             if (!$composerResult->isSuccess()) {
                 return $stages;
             }
-            if ($composerResult->outcome === ComposerUpdateOutcome::UpdaterChanged) {
-                // Updater package was upgraded — running PHP class definitions
-                // are now stale. Refuse to continue with the in-process code.
+            if ($composerResult->outcome === ComposerUpdateOutcome::UpdaterChanged || $composerResult->outcome === ComposerUpdateOutcome::Updated) {
+                // A package moved: the classes this process already loaded are
+                // the old release's. Run on them, orm-sync compared the schema
+                // with the old resource models and added none of the new
+                // columns (14.12: mail's claim_token), and the scaffold and
+                // patches were the old release's too. Not only when
+                // semitexa/update itself moved. The command continues in a
+                // fresh process, on the new code.
                 return $stages;
             }
             if ($composerOnly) {

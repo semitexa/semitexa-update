@@ -252,24 +252,24 @@ final class UpdateCommand extends BaseCommand
             }
         }
 
-        // The orchestrator stops right after composer when semitexa/update
-        // itself moved: the rest of the stages must not run on the old code.
-        // "Update completed." at this point was untrue — scaffold, schema and
-        // patches had not started.
-        if (!$composerOnly && $this->updaterChanged($stages)) {
+        // The orchestrator stops right after composer when any semitexa/*
+        // package moved: the rest of the stages must not run on the classes
+        // this process loaded before composer. "Update completed." at this
+        // point was untrue — scaffold, schema and patches had not started.
+        if (!$composerOnly && $this->codeMoved($stages)) {
             $continuation = new UpdateContinuation();
             if (!$continuation->isPossible()) {
-                $trace->error = 'semitexa/update was upgraded, and the remaining stages have not run yet. '
+                $trace->error = 'semitexa/* packages moved, and the remaining stages have not run yet. '
                     . 'Rerun `bin/semitexa update` to finish.';
                 $io->warning($trace->error);
                 return Command::FAILURE;
             }
-            $io->note('semitexa/update was upgraded. Continuing in a fresh process, on the new code.');
+            $io->note('semitexa/* packages moved. Continuing in a fresh process, on the new code.');
             // Under --json the fresh process prints the one envelope, this run's stages first.
             $recaps = $json ? [UpdateMachineReport::PARENT_STAGES_ENV => json_encode(array_map(static fn (OrchestratorStage $s): array => $s->summarize(), $stages), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)] : [];
             $code = $continuation->run($recaps);
             if ($code === null) {
-                $io->warning($trace->error = 'semitexa/update was upgraded, and a fresh process to run the remaining stages could not be started. '
+                $io->warning($trace->error = 'semitexa/* packages moved, and a fresh process to run the remaining stages could not be started. '
                     . 'Rerun `bin/semitexa update` to finish.');
                 return Command::FAILURE;
             }
@@ -299,15 +299,19 @@ final class UpdateCommand extends BaseCommand
     /**
      * @param list<OrchestratorStage> $stages
      */
-    private function updaterChanged(array $stages): bool
+    private function codeMoved(array $stages): bool
     {
+        // The run stopped at composer: nothing after it but the journal note.
+        $moved = false;
         foreach ($stages as $stage) {
-            if ($stage->composerResult?->outcome === ComposerUpdateOutcome::UpdaterChanged) {
-                return true;
+            if ($stage->composerResult !== null) {
+                $moved = in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::UpdaterChanged, ComposerUpdateOutcome::Updated], true);
+            } elseif ($moved && $stage->name !== 'run-journal') {
+                return false;
             }
         }
 
-        return false;
+        return $moved;
     }
 
     private function renderPlan(SymfonyStyle $io, OrchestratorPlanReport $planReport, bool $skipComposer = false): void

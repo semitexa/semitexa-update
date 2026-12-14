@@ -10,13 +10,13 @@ namespace Semitexa\Update\Domain\Enum;
  *
  *  - Clean       — no semitexa/* package version changed; the rest of the
  *                  update workflow can continue in this process.
- *  - Updated     — semitexa/* packages changed but the updater package
- *                  (semitexa/update) itself was NOT one of them; safe to
- *                  continue with the in-process orchestrator.
- *  - UpdaterChanged — semitexa/update itself was upgraded; the running
- *                  PHP process is now operating on stale class definitions.
- *                  The orchestrator stops cleanly and tells the operator
- *                  to rerun `bin/semitexa update`.
+ *  - Updated     — semitexa/* packages changed, semitexa/update not among
+ *                  them. The classes this process loaded are still the old
+ *                  release's (14.12: orm-sync missed a new column), so the
+ *                  orchestrator stops and the command continues in a fresh
+ *                  process.
+ *  - UpdaterChanged — semitexa/update itself was upgraded; handled the same
+ *                  way.
  *  - Skipped     — operator passed `--no-composer`.
  *  - WouldRun    — dry-run; nothing was executed.
  *  - Failed      — Composer (or pin resolution) exited non-zero; subsequent
@@ -33,8 +33,8 @@ enum ComposerUpdateOutcome: string
 
     public function shouldContinueWorkflow(): bool
     {
+        // Updated moved code this process already loaded: the rest runs in a fresh one.
         return $this === self::Clean
-            || $this === self::Updated
             || $this === self::Skipped;
     }
 }
