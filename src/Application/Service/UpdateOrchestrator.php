@@ -212,8 +212,9 @@ final class UpdateOrchestrator
             if ($stage->composerResult !== null) {
                 $packageDeltas = $stage->composerResult->bumpedPackages;
                 // Stopped right after composer for a fresh process: not --composer-only, which stops there by request.
-                $updaterChanged = $stage->composerResult->outcome === ComposerUpdateOutcome::UpdaterChanged
-                    || ($stage->composerResult->outcome === ComposerUpdateOutcome::Updated && !$composerOnly && $stage === end($stages));
+                $updaterChanged = !$composerOnly
+                    && in_array($stage->composerResult->outcome, [ComposerUpdateOutcome::UpdaterChanged, ComposerUpdateOutcome::Updated], true)
+                    && $stage === end($stages);
             }
             if ($stage->report !== null) {
                 $patchesApplied += count($stage->report->applied);

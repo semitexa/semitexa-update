@@ -88,12 +88,14 @@ final class UpdateOrchestratorRunJournalTest extends TestCase
     }
 
     /** --composer-only stops after composer by request: nothing is left for another process. */
-    public function testComposerOnlyThatMovedAPackageIsASuccess(): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['semitexa/mail'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['semitexa/update'])]
+    public function testComposerOnlyThatMovedAPackageIsASuccess(string $moving): void
     {
         $db = $this->sqlite();
         $journal = new RunJournalRepository($db);
         $root = $this->projectRoot();
-        $orchestrator = $this->orchestrator($db, $journal, $this->gateway(executedOperations: 0), MovingComposer::runner($root, 'semitexa/mail'), $root);
+        $orchestrator = $this->orchestrator($db, $journal, $this->gateway(executedOperations: 0), MovingComposer::runner($root, $moving), $root);
 
         $orchestrator->run(dryRun: false, composerOnly: true);
 
