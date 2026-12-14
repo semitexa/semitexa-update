@@ -20,6 +20,10 @@ use Semitexa\Update\Domain\Enum\RunOutcome;
 use Semitexa\Update\Domain\Model\SchemaSyncResult;
 use Semitexa\Update\Domain\Model\SchemaSyncStatus;
 use Semitexa\Update\Exception\UpdateException;
+use Semitexa\Update\Tests\Unit\Support\MovingComposer;
+
+// Test helpers sit outside the workspace autoloader (the package's autoload-dev is not merged).
+require_once __DIR__ . '/../Support/MovingComposer.php';
 
 /**
  * Run-journal semantics of the orchestrator:
@@ -65,6 +69,35 @@ final class UpdateOrchestratorRunJournalTest extends TestCase
         $records = $journal->findRecent();
         self::assertCount(1, $records);
         self::assertSame(RunOutcome::Success, $records[0]->outcome);
+    }
+
+    /** A moved package stops the run for a fresh process: that first run says so, and keeps what moved. */
+    public function testARunStoppedAfterComposerMovedAPackageIsAbortedWithItsDeltas(): void
+    {
+        $db = $this->sqlite();
+        $journal = new RunJournalRepository($db);
+        $root = $this->projectRoot();
+        $orchestrator = $this->orchestrator($db, $journal, $this->gateway(executedOperations: 0), MovingComposer::runner($root, 'semitexa/mail'), $root);
+
+        $orchestrator->run(dryRun: false);
+
+        $records = $journal->findRecent();
+        self::assertSame(RunOutcome::Aborted, $records[0]->outcome);
+        self::assertNotSame([], $records[0]->packageDeltas);
+        self::assertStringContainsString('fresh process', (string) $records[0]->error);
+    }
+
+    /** --composer-only stops after composer by request: nothing is left for another process. */
+    public function testComposerOnlyThatMovedAPackageIsASuccess(): void
+    {
+        $db = $this->sqlite();
+        $journal = new RunJournalRepository($db);
+        $root = $this->projectRoot();
+        $orchestrator = $this->orchestrator($db, $journal, $this->gateway(executedOperations: 0), MovingComposer::runner($root, 'semitexa/mail'), $root);
+
+        $orchestrator->run(dryRun: false, composerOnly: true);
+
+        self::assertSame(RunOutcome::Success, $journal->findRecent()[0]->outcome);
     }
 
     public function testDryRunRecordsNothing(): void
@@ -130,6 +163,8 @@ final class UpdateOrchestratorRunJournalTest extends TestCase
         SqliteAdapter $db,
         RunJournalRepository $journal,
         OrmMigrationGatewayInterface $gateway,
+        ?\Semitexa\Update\Application\Service\Composer\ComposerUpdateRunner $composer = null,
+        ?string $projectRoot = null,
     ): UpdateOrchestrator {
         return new UpdateOrchestrator(
             runner: new UpdateRunner(
@@ -142,7 +177,9 @@ final class UpdateOrchestratorRunJournalTest extends TestCase
             ),
             migrationGateway: $gateway,
             connection: 'default',
+            projectRoot: $projectRoot,
             runJournal: $journal,
+            composerRunner: $composer,
             actor: 'cli:tester',
             updaterVersion: null,
         );
@@ -170,6 +207,14 @@ final class UpdateOrchestratorRunJournalTest extends TestCase
                 );
             }
         };
+    }
+
+    private function projectRoot(): string
+    {
+        $root = sys_get_temp_dir() . '/update-journal-' . bin2hex(random_bytes(4));
+        mkdir($root, 0777, true);
+
+        return $root;
     }
 
     private function sqlite(): SqliteAdapter

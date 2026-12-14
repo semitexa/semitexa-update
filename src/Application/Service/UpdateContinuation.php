@@ -17,8 +17,8 @@ namespace Semitexa\Update\Application\Service;
  * runs, and the first one ended on "Update completed." with half the stages
  * never started. A new process loads the new code, so it continues by itself.
  *
- * Once only: the continuation carries a marker, and a continuation that finds
- * the updater changed yet again stops rather than looping.
+ * Once only: the continuation carries a marker, and a continuation whose own
+ * composer moved a package yet again stops rather than looping.
  */
 final class UpdateContinuation
 {

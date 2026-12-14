@@ -13,8 +13,9 @@ namespace Semitexa\Update\Domain\Enum;
  *   Success — every executed stage succeeded and at least one changed state.
  *   Noop    — every stage succeeded but nothing changed (no pin bumps, no
  *             schema operations, no patches, no scaffold writes).
- *   Aborted — the run stopped itself on purpose (semitexa/update was upgraded
- *             mid-run and in-process code became stale).
+ *   Aborted — the run stopped itself on purpose: composer moved semitexa/*
+ *             code this process had loaded, and the remaining stages ran
+ *             in a fresh process (recorded as a run of its own).
  *   Failed  — a stage reported failure or the run threw.
  */
 enum RunOutcome: string

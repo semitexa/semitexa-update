@@ -299,7 +299,7 @@ final class UpdateOrchestrator
         }
 
         // Composer phase first: changes vendor/, which everything downstream
-        // depends on. If it fails or upgrades semitexa/update itself we stop.
+        // depends on. If it fails or moves any semitexa/* package we stop.
         // --composer-only also acts as an explicit "force composer to run"
         // override — the operator chose to spend a composer call here, so
         // the runner's "skip when no bumps + no drift" optimization yields

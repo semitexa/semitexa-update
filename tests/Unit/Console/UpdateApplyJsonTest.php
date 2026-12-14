@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Update\Tests\Unit\Console;
 
+use Semitexa\Update\Application\Service\Composer\ComposerUpdateRunner;
+use Semitexa\Update\Tests\Unit\Support\MovingComposer;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Discovery\ClassDiscovery;
@@ -26,6 +28,9 @@ use Semitexa\Update\Domain\Model\SchemaSyncResult;
 use Semitexa\Update\Domain\Model\SchemaSyncStatus;
 use Semitexa\Update\Exception\UpdateException;
 use Symfony\Component\Console\Tester\CommandTester;
+
+// Test helpers sit outside the workspace autoloader (the package's autoload-dev is not merged).
+require_once __DIR__ . '/../Support/MovingComposer.php';
 
 /**
  * `bin/semitexa update --json`: what a caller outside the project (another
@@ -188,6 +193,36 @@ final class UpdateApplyJsonTest extends TestCase
         );
     }
 
+    /**
+     * 14.12: semitexa/mail moved, semitexa/update did not, and the run went on
+     * in-process: orm-sync compared the schema with the old models. A moved
+     * package now hands the rest to a fresh process; one that cannot start
+     * (here: already inside a continuation) says the stages have not run.
+     */
+    #[Test]
+    public function a_run_whose_composer_moved_a_package_does_not_finish_on_the_old_code(): void
+    {
+        $tester = $this->commandTester(schemaOperations: 0, missingSetting: false, composer: MovingComposer::runner($this->projectRoot, 'semitexa/mail'));
+        putenv(UpdateContinuation::MARKER . '=1');
+        $tester->execute([]);
+
+        self::assertSame(1, $tester->getStatusCode());
+        self::assertStringContainsString('Rerun', $tester->getDisplay());
+        self::assertStringNotContainsString('Update completed', $tester->getDisplay());
+    }
+
+    #[Test]
+    public function composer_only_that_moved_a_package_stops_there_by_request(): void
+    {
+        $tester = $this->commandTester(schemaOperations: 0, missingSetting: false, composer: MovingComposer::runner($this->projectRoot, 'semitexa/mail'));
+        putenv(UpdateContinuation::MARKER . '=1');
+        $tester->execute(['--composer-only' => true]);
+
+        self::assertSame(0, $tester->getStatusCode(), $tester->getDisplay());
+        self::assertStringContainsString('composer-update', $tester->getDisplay(), 'composer ran and reported');
+        self::assertStringNotContainsString('Rerun', $tester->getDisplay());
+    }
+
     #[Test]
     public function parent_stages_are_read_only_inside_a_continuation(): void
     {
@@ -244,7 +279,7 @@ final class UpdateApplyJsonTest extends TestCase
         return $envelope;
     }
 
-    private function commandTester(int $schemaOperations, bool $missingSetting): CommandTester
+    private function commandTester(int $schemaOperations, bool $missingSetting, ?ComposerUpdateRunner $composer = null): CommandTester
     {
         // No data patch: the workspace's own (skipped at run time for want of their
         // tables) would count as pending under a dry run.
@@ -300,6 +335,7 @@ final class UpdateApplyJsonTest extends TestCase
             migrationGateway: $gateway,
             connection: 'default',
             projectRoot: $this->projectRoot,
+            composerRunner: $composer,
             runJournal: new RunJournalRepository($db),
             requiredSettingsProbe: new DoctorProbe(
                 static fn (string $projectRoot): array => ['exitCode' => $missingSetting ? 1 : 0, 'output' => $doctor],
