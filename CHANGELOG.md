@@ -6,7 +6,7 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.15.0550 — 2026-12-15
 
 ### Fixed
 - **`bin/semitexa update` no longer runs the schema sync, the scaffold and the data patches on the old code.** When composer moved any `semitexa/*` package, the run used to continue in the same process, whose classes were loaded before composer ran. A new column could be missed: on 14.12 `claim_token` from semitexa/mail was not added. Now the run continues in a fresh process, as it already did when semitexa/update itself moved. That first run shows in `update:history` as `aborted`, with the packages it moved; the fresh process records its own run.
