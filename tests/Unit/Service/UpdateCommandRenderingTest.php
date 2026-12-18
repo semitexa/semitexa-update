@@ -103,6 +103,13 @@ final class UpdateCommandRenderingTest extends TestCase
         self::assertSame(1, substr_count($output, 'Dev tools the skeleton ships that this project lacks'));
         self::assertStringContainsString('composer require --dev phpstan/phpstan:2.1.40', $output);
         self::assertStringNotContainsString('New skeleton packages available', $output, 'no semitexa package is missing');
+
+        // A constraint with shell syntax is one quoted argument (review, update#142).
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '^2.1 || ^3.0', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require --dev 'phpstan/phpstan:^2.1 || ^3.0'", $tester->getDisplay());
     }
 
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void
