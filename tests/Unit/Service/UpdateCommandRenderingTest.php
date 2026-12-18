@@ -91,6 +91,20 @@ final class UpdateCommandRenderingTest extends TestCase
      * the same run was about to give it, and printed it again in the
      * continuation process (20.11).
      */
+    /** id-update-offers-missing-dev-tools: the dev tool comes with its composer require --dev line. */
+    public function testAMissingDevToolIsProposedWithTheLineThatAddsIt(): void
+    {
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '2.1.40', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        $output = $tester->getDisplay();
+
+        self::assertSame(1, substr_count($output, 'Dev tools the skeleton ships that this project lacks'));
+        self::assertStringContainsString('composer require --dev phpstan/phpstan:2.1.40', $output);
+        self::assertStringNotContainsString('New skeleton packages available', $output, 'no semitexa package is missing');
+    }
+
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void
     {
         foreach ([[], ['--dry-run' => true]] as $options) {

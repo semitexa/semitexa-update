@@ -547,6 +547,21 @@ final class UpdateCommand extends BaseCommand
         if ($missing === null || $missing === []) {
             return;
         }
+        $tools = array_values(array_filter($missing, static fn (NewSkeletonPackage $p): bool => $p->dev));
+        $missing = array_values(array_filter($missing, static fn (NewSkeletonPackage $p): bool => !$p->dev));
+        if ($tools !== []) {
+            // update changes no require-dev: a project made before the skeleton gained a dev tool
+            // is told on each run, here, with the line that adds it (id-update-offers-missing-dev-tools).
+            $io->section('Dev tools the skeleton ships that this project lacks (advisory, read-only)');
+            foreach ($tools as $tool) {
+                $io->writeln(sprintf('  <comment>%s</comment>', $tool->name));
+                $io->writeln(sprintf('    add with:  composer require --dev %s:%s', $tool->name, $tool->pinnedVersion));
+            }
+            $io->writeln('  <comment>Without them their checks cannot run (bin/semitexa ai:verify skips phpstan); composer.json is not changed.</comment>');
+        }
+        if ($missing === []) {
+            return;
+        }
 
         $io->section('New skeleton packages available (advisory, read-only)');
         foreach ($missing as $package) {
