@@ -110,6 +110,13 @@ final class UpdateCommandRenderingTest extends TestCase
         ]);
         $tester->execute([]);
         self::assertStringContainsString("composer require --dev 'phpstan/phpstan:^2.1 || ^3.0'", $tester->getDisplay());
+
+        // A glob the shell would expand or refuse is quoted too.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '2.*', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require --dev 'phpstan/phpstan:2.*'", $tester->getDisplay());
     }
 
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void
