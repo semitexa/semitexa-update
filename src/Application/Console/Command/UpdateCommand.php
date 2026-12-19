@@ -555,10 +555,10 @@ final class UpdateCommand extends BaseCommand
             $io->section('Dev tools the skeleton ships that this project lacks (advisory, read-only)');
             foreach ($tools as $tool) {
                 $io->writeln(sprintf('  <comment>%s</comment>', $tool->name));
-                // One shell word, whatever the constraint holds ('^2.1 || ^3', a space, a glob '2.*', a '~'):
+                // One shell word, whatever the constraint holds ('^2.1 || ^3', a space, a glob '2.*', a '~', zsh's '^'):
                 // quoted unless plain (review, update#142).
                 $argument = $tool->name . ':' . $tool->pinnedVersion;
-                $io->writeln('    add with:  composer require --dev ' . (preg_match('#\A[A-Za-z0-9._/:^@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument)));
+                $io->writeln('    add with:  composer require --dev ' . (preg_match('#\A[A-Za-z0-9._/:@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument)));
             }
             $io->writeln('  <comment>Without them their checks cannot run (bin/semitexa ai:verify skips phpstan); composer.json is not changed.</comment>');
         }

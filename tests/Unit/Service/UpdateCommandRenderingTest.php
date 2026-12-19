@@ -117,6 +117,13 @@ final class UpdateCommandRenderingTest extends TestCase
         ]);
         $tester->execute([]);
         self::assertStringContainsString("composer require --dev 'phpstan/phpstan:2.*'", $tester->getDisplay());
+
+        // A caret is a glob operator under zsh's EXTENDED_GLOB: quoted as well.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '^2.1', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require --dev 'phpstan/phpstan:^2.1'", $tester->getDisplay());
     }
 
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void
