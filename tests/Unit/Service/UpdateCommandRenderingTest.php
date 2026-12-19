@@ -133,7 +133,16 @@ final class UpdateCommandRenderingTest extends TestCase
         self::assertSame(0, $tester->execute([]));
         self::assertStringContainsString("composer require --dev 'acme/tool:<fg=nope>1.0'", $tester->getDisplay());
         self::assertStringContainsString('acme/lib — <fg=nope>x</>', $tester->getDisplay());
-        self::assertStringContainsString('composer require acme/lib:<bg=nope>2.0', $tester->getDisplay());
+        self::assertStringContainsString("composer require 'acme/lib:<bg=nope>2.0'", $tester->getDisplay());
+
+        // A package's constraint is one shell word as well: '>' and '||' reach Composer, not the shell.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'semitexa/mail', pinnedVersion: '>=2026.11.21.1434 || dev-master', description: ''),
+            new NewSkeletonPackage(name: 'semitexa/plain', pinnedVersion: '2026.12.01.0001', description: ''),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require 'semitexa/mail:>=2026.11.21.1434 || dev-master'", $tester->getDisplay());
+        self::assertStringContainsString('composer require semitexa/plain:2026.12.01.0001', $tester->getDisplay());
     }
 
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void

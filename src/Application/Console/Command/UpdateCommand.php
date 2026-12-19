@@ -537,6 +537,15 @@ final class UpdateCommand extends BaseCommand
      * semitexa/update, 20.11), and a run that continues in a fresh process
      * printed it twice.
      */
+    /**
+     * One shell word, whatever the constraint holds ('^2.1 || ^3', '>=1 <2', a glob '2.*', a '~',
+     * zsh's '^'): as written when plain, quoted otherwise (review, update#142).
+     */
+    private static function shellWord(string $argument): string
+    {
+        return preg_match('#\A[A-Za-z0-9._/:@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument);
+    }
+
     private function renderSkeletonRequireDiff(SymfonyStyle $io): void
     {
         try {
@@ -558,10 +567,7 @@ final class UpdateCommand extends BaseCommand
             // '<fg=...>' in them cannot make the formatter throw after the update ran (review, update#142).
             foreach ($tools as $tool) {
                 $io->writeln(sprintf('  <comment>%s</comment>', OutputFormatter::escape($tool->name)));
-                // One shell word, whatever the constraint holds ('^2.1 || ^3', a space, a glob '2.*', a '~', zsh's '^'):
-                // quoted unless plain (review, update#142).
-                $argument = $tool->name . ':' . $tool->pinnedVersion;
-                $io->writeln('    add with:  composer require --dev ' . OutputFormatter::escape(preg_match('#\A[A-Za-z0-9._/:@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument)));
+                $io->writeln('    add with:  composer require --dev ' . OutputFormatter::escape(self::shellWord($tool->name . ':' . $tool->pinnedVersion)));
             }
             $io->writeln('  <comment>Without them their checks cannot run (bin/semitexa ai:verify skips phpstan); composer.json is not changed.</comment>');
         }
@@ -576,11 +582,7 @@ final class UpdateCommand extends BaseCommand
                 OutputFormatter::escape($package->name),
                 $package->description !== '' ? '— ' . OutputFormatter::escape($package->description) : '',
             ));
-            $io->writeln(sprintf(
-                '    add with:  composer require %s:%s',
-                OutputFormatter::escape($package->name),
-                OutputFormatter::escape($package->pinnedVersion),
-            ));
+            $io->writeln('    add with:  composer require ' . OutputFormatter::escape(self::shellWord($package->name . ':' . $package->pinnedVersion)));
         }
         $io->writeln('  <comment>The current semitexa/ultimate skeleton ships these; nothing is installed automatically.</comment>');
     }
