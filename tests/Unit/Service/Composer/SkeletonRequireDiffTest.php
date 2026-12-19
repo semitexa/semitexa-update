@@ -71,6 +71,25 @@ final class SkeletonRequireDiffTest extends TestCase
         ];
     }
 
+    /** id-update-offers-missing-dev-tools: a project made before the skeleton gained phpstan never got it. */
+    #[Test]
+    public function proposesTheSkeletonsDevToolsTheProjectLacks(): void
+    {
+        $this->writeComposerJson(['semitexa/core' => '2026.07.01.0000'], ['phpunit/phpunit' => '^12.0']);
+        $diff = $this->diff([
+            'semitexa/ultimate' => [[
+                'version' => '2026.12.18.1200',
+                'require' => ['semitexa/core' => '2026.12.18.1200'],
+                'require-dev' => ['phpstan/phpstan' => '2.1.40', 'phpunit/phpunit' => '12.5.0'],
+            ]],
+        ]);
+
+        $missing = $diff->missingPackages($this->projectRoot);
+
+        self::assertNotNull($missing);
+        self::assertSame([['phpstan/phpstan', '2.1.40', true]], array_map(static fn ($p): array => [$p->name, $p->pinnedVersion, $p->dev], $missing), 'the declared one is left out; the skeleton pins the version');
+    }
+
     #[Test]
     public function proposesSkeletonPackagesTheProjectNeverDeclared(): void
     {

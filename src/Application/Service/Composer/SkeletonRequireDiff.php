@@ -42,8 +42,9 @@ final class SkeletonRequireDiff
      */
     public function missingPackages(string $projectRoot): ?array
     {
-        $skeletonRequire = $this->latestSkeletonRequire();
-        if ($skeletonRequire === null) {
+        $skeleton = $this->latestSkeletonRow();
+        $skeletonRequire = $skeleton !== null && is_array($skeleton['require'] ?? null) ? $skeleton['require'] : null;
+        if ($skeleton === null || $skeletonRequire === null) {
             return null;
         }
 
@@ -86,14 +87,24 @@ final class SkeletonRequireDiff
                 description: $description,
             );
         }
+        // The dev tools the skeleton ships, of any vendor: a project made before ultimate gained
+        // phpstan/phpstan never got it, since update changes no require-dev, and ai:verify's
+        // phpstan check then had nothing to run (id-update-offers-missing-dev-tools).
+        $skeletonRequireDev = is_array($skeleton['require-dev'] ?? null) ? $skeleton['require-dev'] : [];
+        foreach ($skeletonRequireDev as $name => $pin) {
+            if (!is_string($name) || !is_string($pin) || isset($declared[$name]) || isset($installed[$name])) {
+                continue;
+            }
+            $missing[] = new NewSkeletonPackage(name: $name, pinnedVersion: $pin, description: '', dev: true);
+        }
 
         return $missing;
     }
 
     /**
-     * @return array<string, string>|null require map of the latest stable skeleton release
+     * @return array<mixed>|null the latest stable skeleton release's metadata (require, require-dev, ...)
      */
-    private function latestSkeletonRequire(): ?array
+    private function latestSkeletonRow(): ?array
     {
         $rows = ($this->fetchRows)($this->skeletonPackage);
         if ($rows === null || $rows === []) {
@@ -118,9 +129,7 @@ final class SkeletonRequireDiff
             return null;
         }
 
-        $require = $versions[$latest]['require'] ?? null;
-
-        return is_array($require) ? $require : null;
+        return $versions[$latest];
     }
 
     private function descriptionOf(string $package): string

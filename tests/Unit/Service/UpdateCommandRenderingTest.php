@@ -91,6 +91,60 @@ final class UpdateCommandRenderingTest extends TestCase
      * the same run was about to give it, and printed it again in the
      * continuation process (20.11).
      */
+    /** id-update-offers-missing-dev-tools: the dev tool comes with its composer require --dev line. */
+    public function testAMissingDevToolIsProposedWithTheLineThatAddsIt(): void
+    {
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '2.1.40', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        $output = $tester->getDisplay();
+
+        self::assertSame(1, substr_count($output, 'Dev tools the skeleton ships that this project lacks'));
+        self::assertStringContainsString('composer require --dev phpstan/phpstan:2.1.40', $output);
+        self::assertStringNotContainsString('New skeleton packages available', $output, 'no semitexa package is missing');
+
+        // A constraint with shell syntax is one quoted argument (review, update#142).
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '^2.1 || ^3.0', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require --dev 'phpstan/phpstan:^2.1 || ^3.0'", $tester->getDisplay());
+
+        // A glob the shell would expand or refuse is quoted too.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '2.*', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require --dev 'phpstan/phpstan:2.*'", $tester->getDisplay());
+
+        // A caret is a glob operator under zsh's EXTENDED_GLOB: quoted as well.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'phpstan/phpstan', pinnedVersion: '^2.1', description: '', dev: true),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require --dev 'phpstan/phpstan:^2.1'", $tester->getDisplay());
+
+        // Published metadata is text, not markup: a style tag with a bad value neither throws nor styles.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'acme/tool', pinnedVersion: '<fg=nope>1.0', description: '', dev: true),
+            new NewSkeletonPackage(name: 'acme/lib', pinnedVersion: '<bg=nope>2.0', description: '<fg=nope>x</>'),
+        ]);
+        self::assertSame(0, $tester->execute([]));
+        self::assertStringContainsString("composer require --dev 'acme/tool:<fg=nope>1.0'", $tester->getDisplay());
+        self::assertStringContainsString('acme/lib — <fg=nope>x</>', $tester->getDisplay());
+        self::assertStringContainsString("composer require 'acme/lib:<bg=nope>2.0'", $tester->getDisplay());
+
+        // A package's constraint is one shell word as well: '>' and '||' reach Composer, not the shell.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'semitexa/mail', pinnedVersion: '>=2026.11.21.1434 || dev-master', description: ''),
+            new NewSkeletonPackage(name: 'semitexa/plain', pinnedVersion: '2026.12.01.0001', description: ''),
+        ]);
+        $tester->execute([]);
+        self::assertStringContainsString("composer require 'semitexa/mail:>=2026.11.21.1434 || dev-master'", $tester->getDisplay());
+        self::assertStringContainsString('composer require semitexa/plain:2026.12.01.0001', $tester->getDisplay());
+    }
+
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void
     {
         foreach ([[], ['--dry-run' => true]] as $options) {

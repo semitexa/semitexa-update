@@ -28,6 +28,7 @@ use Semitexa\Update\Application\Service\Scaffold\ScaffoldStageRenderer;
 use Semitexa\Update\Application\Service\UpdateContinuation;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -536,6 +537,15 @@ final class UpdateCommand extends BaseCommand
      * semitexa/update, 20.11), and a run that continues in a fresh process
      * printed it twice.
      */
+    /**
+     * One shell word, whatever the constraint holds ('^2.1 || ^3', '>=1 <2', a glob '2.*', a '~',
+     * zsh's '^'): as written when plain, quoted otherwise (review, update#142).
+     */
+    private static function shellWord(string $argument): string
+    {
+        return preg_match('#\A[A-Za-z0-9._/:@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument);
+    }
+
     private function renderSkeletonRequireDiff(SymfonyStyle $io): void
     {
         try {
@@ -547,19 +557,32 @@ final class UpdateCommand extends BaseCommand
         if ($missing === null || $missing === []) {
             return;
         }
+        $tools = array_values(array_filter($missing, static fn (NewSkeletonPackage $p): bool => $p->dev));
+        $missing = array_values(array_filter($missing, static fn (NewSkeletonPackage $p): bool => !$p->dev));
+        if ($tools !== []) {
+            // update changes no require-dev: a project made before the skeleton gained a dev tool
+            // is told on each run, here, with the line that adds it (id-update-offers-missing-dev-tools).
+            $io->section('Dev tools the skeleton ships that this project lacks (advisory, read-only)');
+            // Names, versions and descriptions come from published metadata: printed as text, so a
+            // '<fg=...>' in them cannot make the formatter throw after the update ran (review, update#142).
+            foreach ($tools as $tool) {
+                $io->writeln(sprintf('  <comment>%s</comment>', OutputFormatter::escape($tool->name)));
+                $io->writeln('    add with:  composer require --dev ' . OutputFormatter::escape(self::shellWord($tool->name . ':' . $tool->pinnedVersion)));
+            }
+            $io->writeln('  <comment>Without them their checks cannot run (bin/semitexa ai:verify skips phpstan); composer.json is not changed.</comment>');
+        }
+        if ($missing === []) {
+            return;
+        }
 
         $io->section('New skeleton packages available (advisory, read-only)');
         foreach ($missing as $package) {
             $io->writeln(sprintf(
                 '  <comment>%s</comment> %s',
-                $package->name,
-                $package->description !== '' ? '— ' . $package->description : '',
+                OutputFormatter::escape($package->name),
+                $package->description !== '' ? '— ' . OutputFormatter::escape($package->description) : '',
             ));
-            $io->writeln(sprintf(
-                '    add with:  composer require %s:%s',
-                $package->name,
-                $package->pinnedVersion,
-            ));
+            $io->writeln('    add with:  composer require ' . OutputFormatter::escape(self::shellWord($package->name . ':' . $package->pinnedVersion)));
         }
         $io->writeln('  <comment>The current semitexa/ultimate skeleton ships these; nothing is installed automatically.</comment>');
     }
