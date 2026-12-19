@@ -28,6 +28,7 @@ use Semitexa\Update\Application\Service\Scaffold\ScaffoldStageRenderer;
 use Semitexa\Update\Application\Service\UpdateContinuation;
 use Semitexa\Update\Application\Service\UpdateRunnerFactory;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -553,12 +554,14 @@ final class UpdateCommand extends BaseCommand
             // update changes no require-dev: a project made before the skeleton gained a dev tool
             // is told on each run, here, with the line that adds it (id-update-offers-missing-dev-tools).
             $io->section('Dev tools the skeleton ships that this project lacks (advisory, read-only)');
+            // Names, versions and descriptions come from published metadata: printed as text, so a
+            // '<fg=...>' in them cannot make the formatter throw after the update ran (review, update#142).
             foreach ($tools as $tool) {
-                $io->writeln(sprintf('  <comment>%s</comment>', $tool->name));
+                $io->writeln(sprintf('  <comment>%s</comment>', OutputFormatter::escape($tool->name)));
                 // One shell word, whatever the constraint holds ('^2.1 || ^3', a space, a glob '2.*', a '~', zsh's '^'):
                 // quoted unless plain (review, update#142).
                 $argument = $tool->name . ':' . $tool->pinnedVersion;
-                $io->writeln('    add with:  composer require --dev ' . (preg_match('#\A[A-Za-z0-9._/:@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument)));
+                $io->writeln('    add with:  composer require --dev ' . OutputFormatter::escape(preg_match('#\A[A-Za-z0-9._/:@-]+\z#', $argument) === 1 ? $argument : escapeshellarg($argument)));
             }
             $io->writeln('  <comment>Without them their checks cannot run (bin/semitexa ai:verify skips phpstan); composer.json is not changed.</comment>');
         }
@@ -570,13 +573,13 @@ final class UpdateCommand extends BaseCommand
         foreach ($missing as $package) {
             $io->writeln(sprintf(
                 '  <comment>%s</comment> %s',
-                $package->name,
-                $package->description !== '' ? '— ' . $package->description : '',
+                OutputFormatter::escape($package->name),
+                $package->description !== '' ? '— ' . OutputFormatter::escape($package->description) : '',
             ));
             $io->writeln(sprintf(
                 '    add with:  composer require %s:%s',
-                $package->name,
-                $package->pinnedVersion,
+                OutputFormatter::escape($package->name),
+                OutputFormatter::escape($package->pinnedVersion),
             ));
         }
         $io->writeln('  <comment>The current semitexa/ultimate skeleton ships these; nothing is installed automatically.</comment>');

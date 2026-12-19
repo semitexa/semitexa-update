@@ -124,6 +124,16 @@ final class UpdateCommandRenderingTest extends TestCase
         ]);
         $tester->execute([]);
         self::assertStringContainsString("composer require --dev 'phpstan/phpstan:^2.1'", $tester->getDisplay());
+
+        // Published metadata is text, not markup: a style tag with a bad value neither throws nor styles.
+        $tester = $this->commandTester(missingSkeletonPackages: static fn (): array => [
+            new NewSkeletonPackage(name: 'acme/tool', pinnedVersion: '<fg=nope>1.0', description: '', dev: true),
+            new NewSkeletonPackage(name: 'acme/lib', pinnedVersion: '<bg=nope>2.0', description: '<fg=nope>x</>'),
+        ]);
+        self::assertSame(0, $tester->execute([]));
+        self::assertStringContainsString("composer require --dev 'acme/tool:<fg=nope>1.0'", $tester->getDisplay());
+        self::assertStringContainsString('acme/lib — <fg=nope>x</>', $tester->getDisplay());
+        self::assertStringContainsString('composer require acme/lib:<bg=nope>2.0', $tester->getDisplay());
     }
 
     public function testTheSkeletonAdvisoryComesOnceAfterTheStages(): void
