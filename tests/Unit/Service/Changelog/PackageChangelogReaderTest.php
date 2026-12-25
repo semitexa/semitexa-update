@@ -47,6 +47,16 @@ MD);
         @rmdir($this->projectRoot);
     }
 
+    /** Without /u, \R takes the second byte of «х» for the end of a line. */
+    public function testALetterIsNoEndOfALine(): void
+    {
+        file_put_contents($this->projectRoot . '/vendor/semitexa/core/CHANGELOG.md', "## 2026.12.25.0702 — 2026-12-25\r\n\r\n- Рух вікна\r\n- Дах\r\n");
+
+        $notes = (new PackageChangelogReader($this->projectRoot))->allNotes('semitexa/core');
+
+        self::assertSame(["- Рух вікна\n- Дах"], array_column($notes, 'body'));
+    }
+
     public function testParsesSectionsWithOptionalPrefixAndDate(): void
     {
         $reader = new PackageChangelogReader($this->projectRoot);

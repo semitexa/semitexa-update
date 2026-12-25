@@ -21,4 +21,12 @@ TEXT);
         self::assertSame('22.04', $info->versionId);
         self::assertSame('Ubuntu 22.04.5 LTS', $info->prettyName);
     }
+
+    /** Without /u, \R takes the second byte of «х» for the end of a line. */
+    public function testALetterIsNoEndOfALine(): void
+    {
+        $info = (new RemoteOsReleaseParser())->parse("ID=debian\r\nVERSION_ID=\"12\"\r\nPRETTY_NAME=\"Дебіан «Птах» 12\"\r\n");
+
+        self::assertSame(['debian', '12', 'Дебіан «Птах» 12'], [$info->id, $info->versionId, $info->prettyName]);
+    }
 }

@@ -250,6 +250,10 @@ final class DoctorProbeTest extends TestCase
         file_put_contents($this->projectRoot . '/.env', "# APP_ENV=dev\nAPP_NAME=x\nexport APP_ENV=\"Prod\" # live\n");
         self::assertSame('prod', $noProcessEnv->appEnv($this->projectRoot), '.env over .env.default');
 
+        // Without /u, \R ends a line inside «х», and what follows it reads as an assignment.
+        file_put_contents($this->projectRoot . '/.env', "APP_ENV=prod\nAPP_TITLE=\"Вибух APP_ENV=dev\"\n");
+        self::assertSame('prod', $noProcessEnv->appEnv($this->projectRoot), 'a title is no assignment');
+
         $fromProcess = new DoctorProbe(null, static fn (string $name): ?string => $name === 'APP_ENV' ? 'test' : null);
         self::assertSame('test', $fromProcess->appEnv($this->projectRoot), 'the process environment over .env');
     }

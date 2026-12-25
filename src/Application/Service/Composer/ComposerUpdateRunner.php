@@ -648,7 +648,7 @@ final class ComposerUpdateRunner
     private function reasonFrom(string $output): string
     {
         $lines = array_values(array_filter(
-            array_map('trim', preg_split('/\R/', $output) ?: []),
+            array_map('trim', preg_split('/\r\n|\n|\r/', $output) ?: []),
             static fn (string $l): bool => $l !== '',
         ));
         $start = null;

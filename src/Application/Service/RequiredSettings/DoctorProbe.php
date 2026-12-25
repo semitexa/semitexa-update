@@ -217,7 +217,7 @@ final class DoctorProbe
     private static function fromEnvFile(string $file): ?string
     {
         $found = null;
-        foreach (preg_split('/\R/', self::readEnvFile($file) ?? '') ?: [] as $line) {
+        foreach (preg_split('/\r\n|\n|\r/', self::readEnvFile($file) ?? '') ?: [] as $line) {
             if (preg_match('/^\s*(?:export\s+)?APP_ENV\s*=\s*(.*)$/', $line, $m) !== 1) {
                 continue;
             }
