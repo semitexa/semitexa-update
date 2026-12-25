@@ -30,7 +30,7 @@ final class RemotePathInspector
         }
 
         $values = [];
-        foreach (preg_split('/\R/', $result->stdout) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\n|\r/', $result->stdout) ?: [] as $line) {
             if ($line === '' || !str_contains($line, '=')) {
                 continue;
             }

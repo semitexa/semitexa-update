@@ -11,7 +11,7 @@ final class RemoteOsReleaseParser
     public function parse(string $content): RemoteOsInfo
     {
         $values = [];
-        foreach (preg_split('/\R/', trim($content)) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\n|\r/', trim($content)) ?: [] as $line) {
             if ($line === '' || !str_contains($line, '=')) {
                 continue;
             }

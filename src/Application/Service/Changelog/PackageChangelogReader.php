@@ -123,7 +123,7 @@ final class PackageChangelogReader
             $body = [];
         };
 
-        foreach (preg_split('/\R/', $markdown) ?: [] as $line) {
+        foreach (preg_split('/\r\n|\n|\r/', $markdown) ?: [] as $line) {
             if (preg_match('/^##\s+(?!#)(.+)$/', $line, $m) === 1) {
                 $flush();
                 $heading = trim($m[1]);

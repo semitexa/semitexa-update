@@ -1009,6 +1009,22 @@ final class ComposerUpdateRunnerTest extends TestCase
         self::assertSame(['composer.json', 'composer.lock', 'vendor'], $this->rootEntries(), 'Scratch files must be cleaned up.');
     }
 
+    /** Without /u, \R ends a line inside «х»: the reason came with half a letter and a gap in it. */
+    public function testTheReasonKeepsTheLettersOfComposersAnswer(): void
+    {
+        $this->writeProject(
+            declared:  ['semitexa/core' => '2026.09.24.1147'],
+            locked:    ['semitexa/core' => '2026.09.24.1147'],
+            installed: ['semitexa/core' => '2026.09.24.1147'],
+        );
+        $resolver = FakeResolver::withReleaseSet('2026.09.28.0444', ['semitexa/core' => '2026.09.27.0404']);
+        $executor = new FakeExecutor(true, runReturns: ['exitCode' => 2, 'output' => "  Problem 1\r\n    - The url \"/проєкт/вхід\" does not exist\r\n"]);
+
+        $result = (new ComposerUpdateRunner($executor, $resolver))->execute($this->projectRoot, dryRun: true);
+
+        self::assertStringContainsString('Problem 1 - The url "/проєкт/вхід" does not exist', $result->message);
+    }
+
     /** A dry run that used to say WouldRun for a set composer would refuse. */
     public function testDryRunReportsAnUnresolvableSetAsAFailure(): void
     {
