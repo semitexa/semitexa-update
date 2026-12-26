@@ -6,7 +6,7 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.26.0253 — 2026-12-26
 
 ### Fixed
 - **A text with `х`, `ą` or `Å` is no longer cut inside that letter.** "What's new" and `update:changelog` showed such an entry in two lines, and the reason Composer gave for refusing an update came with half a letter in it. In `.env`, what followed such a letter was read as a line of its own: with `APP_TITLE="Вибух APP_ENV=dev"` the check of required settings said it ran for another environment.
