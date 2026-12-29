@@ -118,6 +118,24 @@ final class UpdateApplyJsonTest extends TestCase
         self::assertSame(0, $tester->getStatusCode());
     }
 
+    /** The run stops at such a change and does none: the dry run is what a script asks beforehand. */
+    #[Test]
+    public function a_dry_run_over_a_change_the_database_refuses_answers_failed(): void
+    {
+        $refused = ["Alter column 'note' in 'parcels'"];
+        $tester = $this->commandTester(schemaOperations: 0, missingSetting: false, refused: $refused);
+        $tester->execute(['--no-composer' => true, '--dry-run' => true, '--json' => true]);
+
+        $envelope = self::envelope($tester->getDisplay());
+        self::assertSame(['failed', 'orm-sync', 1], [$envelope['outcome'], $envelope['data']['failed_stage'], $tester->getStatusCode()]);
+        $sync = array_values(array_filter($envelope['data']['stages'], static fn (array $s): bool => $s['name'] === 'orm-sync'));
+        self::assertSame([false, $refused], [$sync[0]['success'], $sync[0]['refused_operations'] ?? null]);
+
+        $tester->execute(['--no-composer' => true, '--dry-run' => true]);
+        self::assertSame(1, $tester->getStatusCode());
+        self::assertStringContainsString('stage "orm-sync" would fail', $tester->getDisplay());
+    }
+
     #[Test]
     public function an_empty_dry_run_answers_nothing_to_do(): void
     {
@@ -279,7 +297,8 @@ final class UpdateApplyJsonTest extends TestCase
         return $envelope;
     }
 
-    private function commandTester(int $schemaOperations, bool $missingSetting, ?ComposerUpdateRunner $composer = null): CommandTester
+    /** @param list<string> $refused what the database cannot change */
+    private function commandTester(int $schemaOperations, bool $missingSetting, ?ComposerUpdateRunner $composer = null, array $refused = []): CommandTester
     {
         // No data patch: the workspace's own (skipped at run time for want of their
         // tables) would count as pending under a dry run.
@@ -291,8 +310,9 @@ final class UpdateApplyJsonTest extends TestCase
         };
         $db = new SqliteAdapter('sqlite::memory:');
 
-        $gateway = new class($schemaOperations) implements OrmMigrationGatewayInterface {
-            public function __construct(private readonly int $operations)
+        $gateway = new class($schemaOperations, $refused) implements OrmMigrationGatewayInterface {
+            /** @param list<string> $refused */
+            public function __construct(private readonly int $operations, private readonly array $refused)
             {
             }
 
@@ -305,7 +325,7 @@ final class UpdateApplyJsonTest extends TestCase
             public function synchronize(string $connection, bool $allowDestructive = false, bool $dryRun = false): SchemaSyncResult
             {
                 return $dryRun
-                    ? new SchemaSyncResult(0, 0, true, 'test stub', plannedOperations: $this->operations)
+                    ? new SchemaSyncResult(0, 0, true, 'test stub', plannedOperations: $this->operations, refused: $this->refused)
                     : new SchemaSyncResult($this->operations, 0, false, 'test stub');
             }
         };
