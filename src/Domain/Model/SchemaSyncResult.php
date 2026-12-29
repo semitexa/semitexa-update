@@ -13,6 +13,7 @@ namespace Semitexa\Update\Domain\Model;
  */
 final readonly class SchemaSyncResult
 {
+    /** @param list<string> $refused under a dry run: the changes this database cannot make, for which the run would refuse all of them */
     public function __construct(
         public int $executedOperations,
         public int $skippedDestructive,
@@ -20,6 +21,7 @@ final readonly class SchemaSyncResult
         public string $summary,
         /** Under a dry run: the operations the run would execute, which `executedOperations` (0) does not say. */
         public int $plannedOperations = 0,
+        public array $refused = [],
     ) {
     }
 }

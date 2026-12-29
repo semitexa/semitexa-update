@@ -15,6 +15,7 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Orm\Application\Service\Connection\ConnectionRegistry;
 use Semitexa\Orm\Application\Service\Sync\SchemaSyncLock;
+use Semitexa\Orm\Domain\Model\DdlOperation;
 use Semitexa\Orm\OrmManager;
 use Semitexa\Update\Exception\UpdateException;
 use Throwable;
@@ -55,7 +56,8 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
             $destructive = $plan->getDestructiveOperations();
 
             return new SchemaSyncStatus(
-                inSync: false,
+                // What the code no longer has is a difference, and nothing the sync would run: the summary names it.
+                inSync: $plan->isEmpty(),
                 pendingOperations: count($safe) + count($destructive),
                 destructiveOperations: count($destructive),
                 summary: $plan->getSummary(),
@@ -144,6 +146,18 @@ final class DefaultOrmMigrationGateway implements OrmMigrationGatewayInterface
         $syncEngine = $orm->getSyncEngine();
         $plan = $syncEngine->buildPlan($diff);
         $destructive = count($plan->getDestructiveOperations());
+
+        // Such a plan is refused whole, before anything of it is run.
+        $refused = $dryRun ? array_map(static fn (DdlOperation $op): string => $op->description, $plan->getRefusedOperations($allowDestructive)) : [];
+        if ($refused !== []) {
+            return new SchemaSyncResult(
+                executedOperations: 0,
+                skippedDestructive: $allowDestructive ? 0 : $destructive,
+                dryRun: true,
+                summary: "Dry-run: the sync would refuse this plan and change nothing. {$plan->getSummary($allowDestructive)}\n - " . implode("\n - ", $refused),
+                refused: $refused,
+            );
+        }
 
         if ($dryRun) {
             $totalSafe = count($plan->getSafeOperations());

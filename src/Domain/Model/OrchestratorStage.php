@@ -53,7 +53,7 @@ final readonly class OrchestratorStage
         if ($this->requiredSettings !== null) {
             return $this->requiredSettings->isSuccess();
         }
-        return true;
+        return $this->syncResult === null || $this->syncResult->refused === [];
     }
 
     /**
@@ -94,6 +94,9 @@ final readonly class OrchestratorStage
                 $summary['planned_operations'] = $this->syncResult->plannedOperations;
             }
             $summary['skipped_destructive'] = $this->syncResult->skippedDestructive;
+            if ($this->syncResult->refused !== []) {
+                $summary['refused_operations'] = $this->syncResult->refused;
+            }
             return $summary;
         }
 
