@@ -6,7 +6,7 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.30.0435 — 2026-12-30
 
 ### Fixed
 - **`bin/semitexa update --dry-run` says when the database will refuse a schema change.** SQLite cannot change some things in a table that exists (a column's type or default, for one), and the update stops there. The dry run counted such a change among those it would make and ended with success. Now it names the change and ends with an error (`failed` under `--json`).
