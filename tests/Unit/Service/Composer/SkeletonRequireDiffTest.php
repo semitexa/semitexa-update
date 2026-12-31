@@ -119,6 +119,46 @@ final class SkeletonRequireDiffTest extends TestCase
         self::assertSame('Image-first media asset management', $missing[0]->description);
     }
 
+    /** A light project was made without most of ultimate's packages: told to add them on every update, nobody reads the advice. */
+    #[Test]
+    public function aProjectIsMeasuredAgainstTheSkeletonItNames(): void
+    {
+        $rows = [
+            'semitexa/ultimate' => [['version' => '2027.01.05.1000', 'require' => ['semitexa/core' => '2027.01.05.1000', 'semitexa/os' => '2027.01.05.1000']]],
+            'semitexa/essential' => [['version' => '2027.01.05.1000', 'require' => ['semitexa/core' => '2027.01.05.1000', 'semitexa/theme' => '2027.01.05.1000']]],
+        ];
+        $proposed = fn (): ?array => ($missing = $this->diff($rows)->missingPackages($this->projectRoot)) === null ? null : array_column($missing, 'name');
+
+        $this->writeComposerJson(['semitexa/core' => '2026.12.31.0130'], extra: ['semitexa' => ['skeleton' => 'semitexa/essential']]);
+        self::assertSame(['semitexa/theme'], $proposed());
+        self::assertSame('semitexa/essential', SkeletonRequireDiff::skeletonOf($this->projectRoot));
+
+        $this->writeComposerJson(['semitexa/core' => '2026.12.31.0130']);
+        self::assertSame(['semitexa/os'], $proposed(), 'a project that names none is one of ultimate\'s, as before');
+    }
+
+    /** @param array<mixed> $extra */
+    #[Test]
+    #[DataProvider('skeletonsNotOfOurs')]
+    public function aNameThatIsNotOneOfOurPackagesIsNotAsked(array $extra): void
+    {
+        $this->writeComposerJson(['semitexa/core' => '2026.12.31.0130'], extra: $extra);
+
+        self::assertSame('semitexa/ultimate', SkeletonRequireDiff::skeletonOf($this->projectRoot));
+    }
+
+    /** @return array<string, array{array<mixed>}> */
+    public static function skeletonsNotOfOurs(): array
+    {
+        return [
+            'another vendor' => [['semitexa' => ['skeleton' => 'acme/app']]],
+            'a path' => [['semitexa' => ['skeleton' => 'semitexa/../../acme/app']]],
+            'a line break after the name' => [['semitexa' => ['skeleton' => "semitexa/essential\n"]]],
+            'not a text' => [['semitexa' => ['skeleton' => ['semitexa/essential']]]],
+            'not a map' => [['semitexa' => 'semitexa/essential']],
+        ];
+    }
+
     #[Test]
     public function requireDevDeclarationsCountAsDeclared(): void
     {
@@ -228,13 +268,15 @@ final class SkeletonRequireDiffTest extends TestCase
     /**
      * @param array<string, string> $require
      * @param array<string, string> $requireDev
+     * @param array<mixed> $extra
      */
-    private function writeComposerJson(array $require, array $requireDev = []): void
+    private function writeComposerJson(array $require, array $requireDev = [], array $extra = []): void
     {
         file_put_contents($this->projectRoot . '/composer.json', json_encode([
             'name' => 'consumer/app',
             'require' => (object) $require,
             'require-dev' => (object) $requireDev,
+            'extra' => (object) $extra,
         ], JSON_THROW_ON_ERROR));
     }
 }

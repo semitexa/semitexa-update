@@ -6,6 +6,11 @@ All notable changes to `semitexa/update`. Sections are `## <version> — <date>`
 This file is machine-read by `update:changelog` and the OS "What's new"
 surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- **`bin/semitexa update` measures a light project against its own set.** "New skeleton packages available" compares a project with the skeleton its `composer.json` names in `extra.semitexa.skeleton`; `semitexa/essential` writes it there. Without the setting it is `semitexa/ultimate`, as before.
+
 ## 2026.12.30.0435 — 2026-12-30
 
 ### Fixed

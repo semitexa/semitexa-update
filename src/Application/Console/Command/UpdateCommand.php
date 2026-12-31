@@ -584,7 +584,7 @@ final class UpdateCommand extends BaseCommand
             ));
             $io->writeln('    add with:  composer require ' . OutputFormatter::escape(self::shellWord($package->name . ':' . $package->pinnedVersion)));
         }
-        $io->writeln('  <comment>The current semitexa/ultimate skeleton ships these; nothing is installed automatically.</comment>');
+        $io->writeln(sprintf('  <comment>The current %s skeleton ships these; nothing is installed automatically.</comment>', SkeletonRequireDiff::skeletonOf($this->getProjectRoot())));
     }
 
     /**
