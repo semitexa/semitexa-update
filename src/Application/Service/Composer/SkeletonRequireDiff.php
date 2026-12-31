@@ -8,10 +8,15 @@ use Semitexa\Update\Application\Service\Packaging\Releases\Support\SemitexaRelea
 use Semitexa\Update\Domain\Model\Composer\NewSkeletonPackage;
 
 /**
- * Answers "which semitexa/* packages does the CURRENT ultimate skeleton ship
- * that this consumer project never learned about?" — projects created from an
- * older skeleton do not gain new root requires on composer update, so a
- * package added to ultimate later (media, storage, ...) is invisible to them.
+ * Answers "which semitexa/* packages does the CURRENT skeleton ship that this
+ * consumer project never learned about?" — projects created from an older
+ * skeleton do not gain new root requires on composer update, so a package
+ * added to it later (media, storage, ...) is invisible to them.
+ *
+ * Which skeleton is the project's own word, `extra.semitexa.skeleton` in its
+ * composer.json: semitexa/essential writes it there. A light project measured
+ * against semitexa/ultimate would be told on every update to add the packages
+ * it was made without. A project that says nothing is one of ultimate's.
  *
  * Read-only and advisory: the caller renders proposals; nothing is installed.
  * Upstream metadata comes from Packagist p2; any network/parse failure yields
@@ -21,6 +26,7 @@ final class SkeletonRequireDiff
 {
     private const ENDPOINT = 'https://repo.packagist.org/p2/%s.json';
     private const PREFIX = 'semitexa/';
+    private const DEFAULT_SKELETON = 'semitexa/ultimate';
     private const DESCRIPTION_FETCH_CAP = 10;
 
     /** @var callable(string): (list<array<string, mixed>>|null) */
@@ -30,11 +36,26 @@ final class SkeletonRequireDiff
      * @param callable(string): (list<array<string, mixed>>|null) $fetchRows Test seam: package name → expanded-ready p2 rows.
      */
     public function __construct(
-        private readonly string $skeletonPackage = 'semitexa/ultimate',
+        private readonly ?string $skeletonPackage = null,
         private readonly int $timeoutSeconds = 8,
         ?callable $fetchRows = null,
     ) {
         $this->fetchRows = $fetchRows ?? $this->packagistFetcher(...);
+    }
+
+    /** The skeleton the project was made from, as its composer.json names it; ultimate where it names none of ours. */
+    public static function skeletonOf(string $projectRoot): string
+    {
+        $path = $projectRoot . '/composer.json';
+        $json = is_file($path) ? @file_get_contents($path) : false;
+        $data = $json !== false ? json_decode($json, true) : null;
+        $extra = is_array($data) && is_array($data['extra'] ?? null) ? $data['extra'] : [];
+        $named = is_array($extra['semitexa'] ?? null) ? ($extra['semitexa']['skeleton'] ?? null) : null;
+
+        // It becomes a part of the address Packagist is asked at.
+        return is_string($named) && preg_match('#\Asemitexa/[a-z0-9]+(?:-[a-z0-9]+)*\z#', $named) === 1
+            ? $named
+            : self::DEFAULT_SKELETON;
     }
 
     /**
@@ -42,7 +63,8 @@ final class SkeletonRequireDiff
      */
     public function missingPackages(string $projectRoot): ?array
     {
-        $skeleton = $this->latestSkeletonRow();
+        $skeletonPackage = $this->skeletonPackage ?? self::skeletonOf($projectRoot);
+        $skeleton = $this->latestSkeletonRow($skeletonPackage);
         $skeletonRequire = $skeleton !== null && is_array($skeleton['require'] ?? null) ? $skeleton['require'] : null;
         if ($skeleton === null || $skeletonRequire === null) {
             return null;
@@ -67,7 +89,7 @@ final class SkeletonRequireDiff
             if (!is_string($name) || !is_string($pin)) {
                 continue;
             }
-            if (!str_starts_with($name, self::PREFIX) || $name === $this->skeletonPackage) {
+            if (!str_starts_with($name, self::PREFIX) || $name === $skeletonPackage) {
                 continue;
             }
             if (isset($declared[$name]) || isset($installed[$name])) {
@@ -104,9 +126,9 @@ final class SkeletonRequireDiff
     /**
      * @return array<mixed>|null the latest stable skeleton release's metadata (require, require-dev, ...)
      */
-    private function latestSkeletonRow(): ?array
+    private function latestSkeletonRow(string $skeletonPackage): ?array
     {
-        $rows = ($this->fetchRows)($this->skeletonPackage);
+        $rows = ($this->fetchRows)($skeletonPackage);
         if ($rows === null || $rows === []) {
             return null;
         }

@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Semitexa\Update\Domain\Model\Composer;
 
 /**
- * A semitexa/* package the current skeleton (semitexa/ultimate) requires, or a
- * dev tool its require-dev ships (phpstan/phpstan), that the consumer project's
- * composer.json does not declare — surfaced as an advisory proposal, never
- * auto-installed.
+ * A semitexa/* package the project's skeleton requires (semitexa/ultimate, or
+ * the one its composer.json names), or a dev tool its require-dev ships
+ * (phpstan/phpstan), that the consumer project's composer.json does not declare
+ * — surfaced as an advisory proposal, never auto-installed.
  */
 final readonly class NewSkeletonPackage
 {
